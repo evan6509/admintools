@@ -28,6 +28,7 @@ build has the following targets (26.3 is an unreleased review-branch port):
 | Item identity & anti-dupe (26.2) | `/itemtrace <uuid> [page]` | Per-stack persistent identity (`admintools:uid` inside vanilla custom data), paged durable movement log, duplicate detection |
 | Admin item give/remove (26.2) | `/adminitem give\|remove` | Grants items with `ADMIN_GIVE` identity / removes items with `ADMIN_REMOVE` |
 | Container audit | `/containertrace <x> <y> <z> [dimension]` | Shared-session audit for chests (including double chests), barrels, and shulker boxes |
+| Anti-xray | Packet obfuscation | Fabric integrates the attributed DrexHD/AntiXray engine; Paper uses its native anti-xray pipeline |
 
 Gating: viewer/trace/item commands accept their per-player permission node or
 OP4 (`Permissions.COMMANDS_GAMEMASTER`). `/adminaccess` itself requires OP4.
@@ -59,6 +60,22 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
   (spawn), `BlockItemPlaceMixin` (place).
   `admintools.mixins.json` is `required: true` — a missed injection crashes the
   game, it does not just log.
+
+### Anti-xray (26.2)
+
+- Fabric sources live under `com.echubbuck.admintools.antixray` and are adapted
+  from DrexHD/AntiXray's MIT-licensed 26.1 branch. Keep the upstream license in
+  the JAR and update `THIRD_PARTY_NOTICES.md` if the provenance changes.
+- `admintools-antixray.mixins.json` has 15 required server mixins covering chunk
+  serialization, palette preparation, packet readiness, block updates, and
+  world controller initialization. Its access widener is
+  `admintools.accesswidener`.
+- Fabric configuration is `config/admintools/antixray.toml`; `/admintools
+  reload` rebuilds the controller for every loaded dimension.
+- With `usePermission = true`, OP4 and players granted
+  `admintools.antixray.bypass` see unobfuscated chunks.
+- Do not port these server internals into `paper-26-2`; Paper already runs its
+  own optimized anti-xray implementation from its world configuration.
 
 ### Paper adapter (26.2)
 

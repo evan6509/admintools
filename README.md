@@ -28,6 +28,7 @@ the server platform; clients do not install AdminTools.
 | Item identity and audit | `/itemtrace <uuid> [page]` | `admintools.itemtrace` | Fabric, Paper* |
 | Admin item give/remove | `/adminitem give\|remove <player> <item> [count]` | `admintools.adminitem.*` | Fabric, Paper |
 | Container audit | `/containertrace <x> <y> <z> [dimension/world]` | `admintools.containertrace` | Fabric, Paper |
+| Anti-xray | Packet obfuscation / Paper native engine | `admintools.antixray.bypass` (Fabric) | Fabric, Paper-native |
 
 - `/invsee` opens a 36-slot vanilla chest GUI backed by the target's real
   inventory; with `edit` (or `invsee_edit_mode` in config) it is writable and
@@ -77,6 +78,27 @@ platform difference:
 Fabric remains the platform with exact split lineage and outbound UID hiding,
 because those guarantees require its server mixins.
 
+### Anti-xray
+
+The Fabric artifact includes a server-side anti-xray engine adapted from
+[DrexHD/AntiXray](https://github.com/DrexHD/AntiXray). It obfuscates serialized
+chunk packets without changing world data, so vanilla clients remain fully
+compatible. Configuration is per dimension and supports three modes:
+
+- Mode `1` hides fully enclosed configured blocks.
+- Mode `2` replaces configured blocks with randomized hidden blocks.
+- Mode `3` uses layered randomization and is recommended for slower client
+  connections.
+
+Operators bypass obfuscation when `usePermission` is enabled. Other players can
+be granted `admintools.antixray.bypass` with `/adminaccess`. Changes are applied
+to all loaded dimensions by `/admintools reload`.
+
+Paper 26.2 already performs anti-xray inside its optimized chunk pipeline.
+Enable and configure that native engine in `config/paper-world-defaults.yml`
+or a world's `paper-world.yml`; the AdminTools Paper plugin does not replace
+Paper's internal implementation.
+
 ## Configuration
 
 `config/admintools/config.json` (created on first run):
@@ -92,7 +114,13 @@ because those guarantees require its server mixins.
 | `enable_container_audit` | `true` | Log player-opened chests, barrels, and shulker boxes |
 
 Per-player grants live in `config/admintools/permissions.json`.
-Run `/admintools reload` as OP4 to validate and apply both files without restarting.
+Run `/admintools reload` as OP4 to validate and apply the AdminTools files without restarting.
+
+Fabric anti-xray settings live in `config/admintools/antixray.toml`. The file is
+created with overworld mode `3`, Nether mode `1`, and anti-xray disabled by
+default for other dimensions. Custom dimensions use a quoted full identifier,
+for example `["example:mining_world"]`. Block IDs and block tags are accepted;
+prefix an entry with `!` to remove it from an earlier tag expansion.
 
 Available `/adminaccess` permission nodes:
 
@@ -102,6 +130,7 @@ Available `/adminaccess` permission nodes:
 - `admintools.containertrace`
 - `admintools.adminitem.give`, `admintools.adminitem.remove`, and
   `admintools.adminitem.*`
+- `admintools.antixray.bypass` (Fabric, when `usePermission = true`)
 - `admintools.*` for every AdminTools command
 
 ## Building
@@ -180,6 +209,8 @@ also publish; explicit stable version tags remain supported.
 
 ## License
 
-MIT
+AdminTools is MIT licensed. The integrated Fabric anti-xray engine is adapted
+from DrexHD/AntiXray under the MIT License; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Paper editable inventory views apply cursor clicks, shift transfers, hotbar swaps, directly to the live target inventory. Validated drags commit on the next tick after Paper restores the canceled drag cursor, and abort if the view, cursor, or affected live slots change. Self-viewing is rejected. Drop, creative clone, double-click collection, and bundle actions in these views are disabled. Read-only and ender views refresh each tick.
