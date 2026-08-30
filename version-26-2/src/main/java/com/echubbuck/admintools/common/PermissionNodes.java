@@ -13,6 +13,7 @@ public final class PermissionNodes {
     public static final String ADMINITEM_ALL = "admintools.adminitem.*";
     public static final String ADMINITEM_GIVE = "admintools.adminitem.give";
     public static final String ADMINITEM_REMOVE = "admintools.adminitem.remove";
+    public static final String ANTIXRAY_BYPASS = "admintools.antixray.bypass";
 
     public static final List<String> VALUES = List.of(
             ALL,
@@ -23,7 +24,8 @@ public final class PermissionNodes {
             CONTAINERTRACE,
             ADMINITEM_ALL,
             ADMINITEM_GIVE,
-            ADMINITEM_REMOVE);
+            ADMINITEM_REMOVE,
+            ANTIXRAY_BYPASS);
 
     private PermissionNodes() {}
 }

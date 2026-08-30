@@ -7,6 +7,7 @@ base {
 }
 
 loom {
+    accessWidenerPath = file("src/main/resources/admintools.accesswidener")
     mods {
         admintools {
             sourceSet sourceSets.main
@@ -31,6 +32,7 @@ dependencies {
     implementation("net.fabricmc:fabric-loader:${loader_version_26_2}")
     implementation("net.fabricmc.fabric-api:fabric-api:${fabric_api_version_26_2}")
     implementation("com.google.code.gson:gson:2.10.1")
+    implementation(include("com.moandjiezana.toml:toml4j:0.7.2"))
 }
 
 tasks.withType(JavaCompile).configureEach {

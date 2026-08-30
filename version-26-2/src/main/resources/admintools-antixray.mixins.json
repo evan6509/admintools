@@ -1,0 +1,28 @@
+{
+    "required": true,
+    "package": "com.echubbuck.admintools.antixray.mixin",
+    "compatibilityLevel": "JAVA_25",
+    "mixinextras": {
+        "minVersion": "0.5.0"
+    },
+    "mixins": [
+        "ChunkAccessMixin",
+        "ClientboundBundlePacketMixin",
+        "ClientboundChunkBatchStartPacketAccessor",
+        "ClientboundChunkBatchStartPacketMixin",
+        "ClientboundLevelChunkPacketDataMixin",
+        "ClientboundLevelChunkWithLightPacketMixin",
+        "ConnectionMixin",
+        "LevelChunkSectionMixin",
+        "LevelMixin",
+        "PalettedContainer$DataMixin",
+        "PalettedContainerMixin",
+        "PlayerChunkSenderMixin",
+        "SerializableChunkDataMixin",
+        "ServerLevelMixin",
+        "ServerPlayerGameModeMixin"
+    ],
+    "injectors": {
+        "defaultRequire": 1
+    }
+}

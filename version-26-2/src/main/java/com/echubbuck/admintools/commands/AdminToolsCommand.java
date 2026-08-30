@@ -16,7 +16,7 @@ public final class AdminToolsCommand {
                 .requires(source -> source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER))
                 .then(Commands.literal("reload")
                         .executes(ctx -> {
-                            boolean loaded = AdminToolsMod.reloadConfiguration();
+                            boolean loaded = AdminToolsMod.reloadConfiguration(ctx.getSource().getServer());
                             if (!loaded) {
                                 ctx.getSource().sendFailure(Component.literal(
                                         "One or more AdminTools files failed validation; invalid files kept their previous settings. Check the server log."));
