@@ -1,13 +1,11 @@
 package com.echubbuck.admintools.identity;
 
 import com.mojang.serialization.Codec;
-import net.minecraft.core.Registry;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.component.TypedDataComponent;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
@@ -28,13 +26,10 @@ public final class ItemUidComponent {
     public static final String UID_KEY = "admintools:uid";
     public static final Identifier LEGACY_ID = Identifier.fromNamespaceAndPath("admintools", NAME);
 
-    /** Read-only compatibility registration for item stacks saved by older releases. */
-    public static final DataComponentType<UUID> LEGACY_TYPE = Registry.register(
-            BuiltInRegistries.DATA_COMPONENT_TYPE,
-            LEGACY_ID,
-            DataComponentType.<UUID>builder()
-                    .persistent(Codec.STRING.xmap(UUID::fromString, UUID::toString))
-                    .build());
+    /** Read-only compatibility type for item stacks saved by older releases. */
+    public static final DataComponentType<UUID> LEGACY_TYPE = DataComponentType.<UUID>builder()
+            .persistent(Codec.STRING.xmap(UUID::fromString, UUID::toString))
+            .build();
 
     private ItemUidComponent() {}
 

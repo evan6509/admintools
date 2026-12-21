@@ -1,6 +1,7 @@
 package com.echubbuck.admintools.mixin;
 
 import com.echubbuck.admintools.identity.ItemUidComponent;
+import it.unimi.dsi.fastutil.objects.Object2IntLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
@@ -13,9 +14,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Prevents the read-only legacy UID component from making Fabric API reject
- * vanilla clients. If another mod adds a custom data-component type, normal
- * Fabric registry compatibility checks remain in force.
+ * Keeps the server-only legacy UID out of Fabric registry sync while preserving
+ * the server's raw IDs for client-visible components.
  */
 @Mixin(targets = "net.fabricmc.fabric.impl.registry.sync.RegistrySyncManager", remap = false)
 public abstract class RegistrySyncCompatibilityMixin {
@@ -30,13 +30,17 @@ public abstract class RegistrySyncCompatibilityMixin {
         Object2IntMap<Identifier> components = registryMap.get(componentRegistryId);
         if (components == null || !components.containsKey(ItemUidComponent.LEGACY_ID)) return;
 
+        Map<Identifier, Object2IntMap<Identifier>> filtered = new LinkedHashMap<>(registryMap);
         boolean hasAnotherModdedComponent = components.keySet().stream()
                 .anyMatch(id -> !Identifier.DEFAULT_NAMESPACE.equals(id.getNamespace())
                         && !ItemUidComponent.LEGACY_ID.equals(id));
-        if (hasAnotherModdedComponent) return;
-
-        Map<Identifier, Object2IntMap<Identifier>> filtered = new LinkedHashMap<>(registryMap);
-        filtered.remove(componentRegistryId);
+        if (hasAnotherModdedComponent) {
+            Object2IntMap<Identifier> visibleComponents = new Object2IntLinkedOpenHashMap<>(components);
+            visibleComponents.removeInt(ItemUidComponent.LEGACY_ID);
+            filtered.put(componentRegistryId, visibleComponents);
+        } else {
+            filtered.remove(componentRegistryId);
+        }
         cir.setReturnValue(filtered.isEmpty() ? null : filtered);
     }
 }
