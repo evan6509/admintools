@@ -4,6 +4,7 @@
     "package": "com.echubbuck.admintools.mixin",
     "compatibilityLevel": "JAVA_21",
     "mixins": [
+        "BuiltInRegistriesMixin",
         "DataComponentPatchNetworkMixin",
         "RegistrySyncCompatibilityMixin",
         "ItemStackMatchingMixin",

@@ -511,16 +511,32 @@ public class AdminToolsGameTests {
     }
 
     @GameTest
-    public void legacyUidDoesNotRequireFabricClient(GameTestHelper helper) {
+    public void legacyUidIsExcludedFromRegistrySync(GameTestHelper helper) {
+        var registry = BuiltInRegistries.DATA_COMPONENT_TYPE;
+        int legacyId = registry.getId(ItemUidComponent.LEGACY_TYPE);
+        helper.assertTrue(legacyId == registry.size() - 1,
+                "legacy uid must occupy the final raw ID so filtering cannot leave a hole");
+
         Map<Identifier, Object2IntMap<Identifier>> registryMap =
                 RegistrySyncManager.createAndPopulateRegistryMap();
-        Identifier componentRegistryId = BuiltInRegistries.DATA_COMPONENT_TYPE.key().identifier();
-
-        if (registryMap == null || !registryMap.containsKey(componentRegistryId)) {
-            helper.succeed();
+        Object2IntMap<Identifier> synced = registryMap == null
+                ? null : registryMap.get(registry.key().identifier());
+        boolean hasAnotherModdedComponent = registry.keySet().stream()
+                .anyMatch(id -> !Identifier.DEFAULT_NAMESPACE.equals(id.getNamespace())
+                        && !ItemUidComponent.LEGACY_ID.equals(id));
+        if (hasAnotherModdedComponent) {
+            helper.assertTrue(synced != null && synced.size() == legacyId
+                            && !synced.containsKey(ItemUidComponent.LEGACY_ID),
+                    "only the legacy uid should be absent from component registry sync");
+            for (int id = 0; id < legacyId; id++) {
+                Identifier key = registry.getKey(registry.byId(id));
+                helper.assertTrue(synced.containsKey(key) && synced.getInt(key) == id,
+                        "registry sync changed the raw ID for " + key);
+            }
         } else {
-            helper.fail("legacy uid component still makes Fabric registry sync require a client mod");
+            helper.assertTrue(synced == null, "legacy uid alone should not require component registry sync");
         }
+        helper.succeed();
     }
 
     private static int duplicateCount(String uid) {

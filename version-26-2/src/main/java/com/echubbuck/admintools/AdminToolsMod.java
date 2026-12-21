@@ -32,10 +32,6 @@ public class AdminToolsMod implements ModInitializer {
         actionLogger = new ActionLogger();
         configManager = new ConfigManager();
 
-        // Register the legacy UID component so older saved stacks can migrate
-        // into vanilla custom_data when they are first observed.
-        var legacyUidType = ItemUidComponent.LEGACY_TYPE;
-
         itemLedger = new ItemLedger();
         itemIdentityManager = new ItemIdentityManager(itemLedger);
         itemDuplicateDetector = new ItemDuplicateDetector(itemIdentityManager);
