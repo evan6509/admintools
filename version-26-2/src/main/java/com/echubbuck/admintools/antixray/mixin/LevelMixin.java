@@ -1,6 +1,7 @@
 package com.echubbuck.admintools.antixray.mixin;
 
 import com.llamalad7.mixinextras.sugar.Local;
+import com.echubbuck.admintools.antixray.config.Config;
 import com.echubbuck.admintools.antixray.config.WorldConfig;
 import com.echubbuck.admintools.antixray.interfaces.ILevel;
 import com.echubbuck.admintools.antixray.util.controller.ChunkPacketBlockController;
@@ -36,7 +37,7 @@ public abstract class LevelMixin implements ILevel, LevelAccessor {
     @Override
     public void initValues() {
         if ((Object) this instanceof ServerLevel serverLevel) {
-            WorldConfig worldConfig = new WorldConfig(this.dimension.identifier());
+            WorldConfig worldConfig = new WorldConfig(this.dimension.identifier(), Config.toml);
             this.chunkPacketBlockController = worldConfig.createChunkPacketBlockController(serverLevel);
         } else {
             throw new IllegalStateException();
@@ -46,6 +47,11 @@ public abstract class LevelMixin implements ILevel, LevelAccessor {
     @Override
     public ChunkPacketBlockController getChunkPacketBlockController() {
         return this.chunkPacketBlockController;
+    }
+
+    @Override
+    public void setChunkPacketBlockController(ChunkPacketBlockController controller) {
+        this.chunkPacketBlockController = controller;
     }
 
     @Inject(

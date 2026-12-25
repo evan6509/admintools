@@ -31,18 +31,24 @@ public class WorldConfig {
     public Set<Block> hiddenBlocks = new HashSet<>();
     public Set<Block> replacementBlocks = new HashSet<>();
 
-    public WorldConfig(Identifier location) {
-        Toml defaultToml = Config.toml;
+    public WorldConfig(Identifier location, Toml defaultToml) {
         // Load default values
         this.loadValues(defaultToml);
-        Toml worldToml = defaultToml.getTable(location.getPath());
+        Toml worldToml = dimensionTable(defaultToml, location.getPath());
         // Overwrite default configurations with world specific configurations
         if (worldToml != null) {
             this.loadValues(worldToml);
         } else {
-            this.loadValues(defaultToml.getTable("'" + location + "'"));
-            this.loadValues(defaultToml.getTable("\"" + location + "\""));
+            this.loadValues(dimensionTable(defaultToml, "'" + location + "'"));
+            this.loadValues(dimensionTable(defaultToml, "\"" + location + "\""));
         }
+    }
+
+    private static Toml dimensionTable(Toml toml, String key) {
+        if (toml.contains(key) && !toml.containsTable(key)) {
+            throw new IllegalArgumentException(key + " must be a [" + key + "] table");
+        }
+        return toml.getTable(key);
     }
 
     private void loadValues(Toml toml) {

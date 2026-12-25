@@ -80,7 +80,9 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
   hook without the vanilla send path. Obfuscation must always release its packet,
   even on failure, or the player's connection stalls.
 - Fabric configuration is `config/admintools/antixray.toml`; `/admintools
-  reload` rebuilds the controller for every loaded dimension.
+  reload` rebuilds the controller for every loaded dimension. `Config.read`
+  validates types, and the reload builds every controller before replacing any;
+  keep it all-or-nothing. New settings need an entry in `ConfigValidator`.
 - With `usePermission = true`, OP4 and players granted
   `admintools.antixray.bypass` see unobfuscated chunks.
 - Do not port these server internals into `paper-26-2`; Paper already runs its

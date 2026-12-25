@@ -19,6 +19,7 @@ import net.minecraft.network.protocol.game.ClientboundChunkBatchFinishedPacket;
 import net.minecraft.network.protocol.game.ClientboundChunkBatchStartPacket;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkPacketData;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
@@ -32,6 +33,10 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -61,6 +66,40 @@ public class AntiXrayGameTests {
         helper.succeed();
     }
 
+    /** A reload applies to every dimension or to none, and reports failure instead of throwing. */
+    @GameTest
+    public void aRejectedReloadKeepsEveryDimensionsSettings(GameTestHelper helper) {
+        if (skipped(helper)) return;
+        MinecraftServer server = helper.getLevel().getServer();
+        Path file = Path.of("config", "admintools", "antixray.toml");
+        Toml previousToml = Config.toml;
+        List<Object> previous = controllers(server);
+        try {
+            byte[] original = Files.readAllBytes(file);
+            try {
+                for (String invalid : List.of(
+                        "[the_nether]\nenabled = \"true\"\n",
+                        "[the_end]\nmaxBlockHeight = 99999999999\n",
+                        "the_nether = false\n",
+                        "enabled = tru\n")) {
+                    Files.writeString(file, invalid);
+                    helper.assertTrue(!AdminToolsMod.reloadConfiguration(server), "reload accepted: " + invalid);
+                    helper.assertTrue(Config.toml == previousToml, "invalid file was published: " + invalid);
+                    helper.assertTrue(controllers(server).equals(previous), "a dimension changed after: " + invalid);
+                }
+            } finally {
+                Files.write(file, original);
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        helper.assertTrue(AdminToolsMod.reloadConfiguration(server), "the restored file was rejected");
+        helper.assertTrue(controllers(server).stream().noneMatch(
+                controller -> controller instanceof ChunkPacketBlockControllerAntiXray && previous.contains(controller)),
+                "a valid reload kept an old controller");
+        helper.succeed();
+    }
+
     /** Blindstone and other mods build chunk data without going through the vanilla send path. */
     @GameTest
     public void chunkDataBuiltByAnotherModIsLeftAlone(GameTestHelper helper) {
@@ -75,19 +114,16 @@ public class AntiXrayGameTests {
     @GameTest
     public void packagedConfigurationIsOnByDefault(GameTestHelper helper) {
         if (skipped(helper)) return;
-        Toml previous = Config.toml;
         try (var packaged = AntiXrayGameTests.class.getResourceAsStream("/antixray.toml")) {
-            Config.toml = new Toml().read(packaged);
-            var overworld = new WorldConfig(Level.OVERWORLD.identifier());
-            var nether = new WorldConfig(Level.NETHER.identifier());
+            Toml defaults = new Toml().read(packaged);
+            var overworld = new WorldConfig(Level.OVERWORLD.identifier(), defaults);
+            var nether = new WorldConfig(Level.NETHER.identifier(), defaults);
             helper.assertTrue(overworld.enabled && overworld.engineMode == EngineMode.OBFUSCATE_LAYER
                     && overworld.hiddenBlocks.contains(Blocks.DIAMOND_ORE), "Overworld default is not mode 3");
             helper.assertTrue(nether.enabled && nether.engineMode == EngineMode.HIDE
                     && nether.hiddenBlocks.contains(Blocks.ANCIENT_DEBRIS), "Nether default is not mode 1");
-        } catch (java.io.IOException e) {
-            throw new java.io.UncheckedIOException(e);
-        } finally {
-            Config.toml = previous;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
         helper.succeed();
     }
@@ -231,6 +267,12 @@ public class AntiXrayGameTests {
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    private static List<Object> controllers(MinecraftServer server) {
+        List<Object> controllers = new ArrayList<>();
+        server.getAllLevels().forEach(level -> controllers.add(((ILevel) level).getChunkPacketBlockController()));
+        return controllers;
     }
 
     private static boolean skipped(GameTestHelper helper) {

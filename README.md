@@ -131,7 +131,10 @@ Fabric anti-xray settings live in `config/admintools/antixray.toml`. The file is
 created with overworld mode `3`, Nether mode `1`, and anti-xray disabled by
 default for other dimensions. Custom dimensions use a quoted full identifier,
 for example `["example:mining_world"]`. Block IDs and block tags are accepted;
-prefix an entry with `!` to remove it from an earlier tag expansion.
+prefix an entry with `!` to remove it from an earlier tag expansion. A value of
+the wrong type, such as `enabled = "true"`, is rejected: a reload keeps every
+dimension's previous settings, and the server refuses to start until the setting
+named in the error is corrected.
 
 Available `/adminaccess` permission nodes:
 

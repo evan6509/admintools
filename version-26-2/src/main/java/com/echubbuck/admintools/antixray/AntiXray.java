@@ -6,6 +6,7 @@ import net.minecraft.server.level.ServerPlayer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import java.io.IOException;
 import java.nio.file.Path;
 
 public abstract class AntiXray {
@@ -15,8 +16,11 @@ public abstract class AntiXray {
 
     public AntiXray(Platform platform) {
         INSTANCE = this;
-        if (!Config.loadConfig(getConfigDirectory().resolve(getConfigFileName()))) {
-            throw new IllegalStateException("Unable to initialize the integrated anti-xray configuration");
+        Path path = getConfigDirectory().resolve(getConfigFileName());
+        try {
+            Config.toml = Config.read(path);
+        } catch (IOException | RuntimeException e) {
+            throw new IllegalStateException("Invalid anti-xray configuration in " + path + ": " + e.getMessage(), e);
         }
         LOGGER.info("Successfully initialized integrated {} for {}", MOD_ID, platform.name().toLowerCase());
     }

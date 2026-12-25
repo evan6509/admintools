@@ -8,4 +8,6 @@ public interface ILevel {
 
     ChunkPacketBlockController getChunkPacketBlockController();
 
+    void setChunkPacketBlockController(ChunkPacketBlockController controller);
+
 }
