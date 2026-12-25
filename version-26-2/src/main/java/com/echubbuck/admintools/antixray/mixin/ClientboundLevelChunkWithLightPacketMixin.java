@@ -27,8 +27,9 @@ import java.util.BitSet;
 @Mixin(ClientboundLevelChunkWithLightPacket.class)
 public abstract class ClientboundLevelChunkWithLightPacketMixin implements IChunkPacket {
 
+    /** Volatile so that the thread sending the packet also sees the obfuscated chunk data. */
     @Unique
-    boolean antixray$ready = false;
+    private volatile boolean antixray$ready;
 
     @Unique
     IClientboundChunkBatchStartPacket antixray$batchStartPacket;

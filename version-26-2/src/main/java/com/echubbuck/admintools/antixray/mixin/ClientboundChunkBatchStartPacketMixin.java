@@ -35,8 +35,9 @@ public abstract class ClientboundChunkBatchStartPacketMixin implements IClientbo
     @Unique
     private int antixray$batchSize;
 
+    /** Incremented by obfuscation threads and read, without the lock, by whichever thread flushes the connection. */
     @Unique
-    private int antixray$readyPackets = 0;
+    private volatile int antixray$readyPackets;
 
     @Override
     public void antixray$setBatchSize(int batchSize) {
