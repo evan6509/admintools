@@ -48,7 +48,7 @@ class FabricTargets(unittest.TestCase):
         self.assertEqual(shared['26.2'], shared['26.3'])
 
     def test_target_contracts(self):
-        for target, api in [('26.2', '0.154.2'), ('26.3', '0.165.0')]:
+        for target, api in [('26.2', '0.154.2'), ('26.3', '0.163.0')]:
             with self.subTest(target=target):
                 module = 'version-' + target.replace('.', '-')
                 self.assertIn(f'include("{module}")', (ROOT / 'settings.gradle').read_text())

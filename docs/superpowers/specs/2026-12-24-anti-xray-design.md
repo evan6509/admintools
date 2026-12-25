@@ -22,8 +22,8 @@ the same outgoing chunks, so running both engines would fail.
 ## Non-goals
 
 - Paper: it has a native engine.
-- Changing Blindstone. Its exact Fabric API 0.163.0 pin still prevents it from
-  starting beside AdminTools 26.3 (0.165.0 or newer); that is a separate change.
+- Changing Blindstone. It pins Fabric API 0.163.0 exactly, so AdminTools 26.3
+  builds against 0.163.0 and accepts that version or newer.
 - Re-obfuscating chunks already loaded when the configuration is reloaded.
 
 ## Approaches

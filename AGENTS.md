@@ -107,7 +107,7 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
 - **Fabric 26.3 reuses the canonical implementation and logic tests, with target-specific adapters.**
   It adds a 26.3 player-drop mixin/config and a focused GameTest for the changed
   `LivingEntity.drop` signature; its own `fabric.mod.json` and mixin config select
-  exact Minecraft 26.3, Loader 0.19.3, and Fabric API 0.165.0+26.3. Both Fabric
+  exact Minecraft 26.3, Loader 0.19.3, and Fabric API 0.163.0+26.3. Both Fabric
   metadata files require their exact Minecraft version, and GameTest classes/entrypoints
   are excluded from production jars. The 26.3 build and all 18 GameTests passed on
   2026-10-24; connected-client/manual gameplay remains unverified.
@@ -159,6 +159,8 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
 - `./gradlew :version-26-3:runUnitTests` and `:version-26-3:runGametest` reuse
   the canonical suites. Use Java 25 and `--no-daemon --max-workers=1`.
 - `python3 tests/test_fabric_targets.py [--jars]` checks target contracts.
+- 26.3 builds against Fabric API 0.163.0 because Blindstone pins it exactly. Test
+  newer versions with `-Pfabric_api_version_26_3=0.165.0+26.3` before raising it.
 - Current public v1.0.0 contains only Fabric 26.2 and Paper 26.2 artifacts.
   Fabric 26.3 is unreleased; connected-client/manual gameplay remains outstanding.
 

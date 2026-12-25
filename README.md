@@ -9,7 +9,7 @@ access, and audit item and container movement.
 | Module | Platform | Minecraft | Java | Platform version |
 |---|---|---|---|---|
 | `version-26-2` | Fabric | 26.2 | 25 | Loader >= 0.19.3, Fabric API >= 0.154.2 |
-| `version-26-3` | Fabric (review branch) | 26.3 | 25 | Loader >= 0.19.3, Fabric API >= 0.165.0 |
+| `version-26-3` | Fabric (review branch) | 26.3 | 25 | Loader >= 0.19.3, Fabric API >= 0.163.0 |
 | `paper-26-2` | Paper | 26.2 | 25 | Paper API 26.2 build 121 |
 
 The current published **v1.0.0 release contains only Fabric 26.2 and Paper 26.2 artifacts**.
