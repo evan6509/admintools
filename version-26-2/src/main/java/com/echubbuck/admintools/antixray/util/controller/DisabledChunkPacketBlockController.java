@@ -37,7 +37,7 @@ public class DisabledChunkPacketBlockController implements ChunkPacketBlockContr
 
     @Override
     public void modifyBlocks(ClientboundLevelChunkWithLightPacket chunkPacket, ChunkPacketInfo<BlockState> chunkPacketInfo) {
-        ((IChunkPacket) chunkPacket).antixray$setReady(true);
+        ((IChunkPacket) (Object) chunkPacket).antixray$setReady(true);
     }
 
     @Override

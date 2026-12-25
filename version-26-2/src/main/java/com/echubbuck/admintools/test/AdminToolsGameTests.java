@@ -8,7 +8,6 @@ import com.echubbuck.admintools.gui.InvSeeScreenHandler;
 import com.echubbuck.admintools.container.ContainerAuditEvent;
 import com.echubbuck.admintools.container.ContainerKey;
 import com.echubbuck.admintools.identity.ItemUidComponent;
-import com.echubbuck.admintools.antixray.interfaces.ILevel;
 import io.netty.buffer.Unpooled;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -44,16 +43,6 @@ import java.util.UUID;
  * (e.g. {@code ./gradlew :version-26-2:runGametest}).
  */
 public class AdminToolsGameTests {
-
-    @GameTest
-    public void antiXrayControllerIsAttachedToServerWorld(GameTestHelper helper) {
-        ILevel level = (ILevel) helper.getLevel();
-        if (level.getChunkPacketBlockController() != null) {
-            helper.succeed();
-        } else {
-            helper.fail("anti-xray packet controller was not initialized");
-        }
-    }
 
     @GameTest
     public void giveCreatesIdentity(GameTestHelper helper) {

@@ -1,5 +1,7 @@
 package com.echubbuck.admintools.antixray.util;
 
+import com.echubbuck.admintools.antixray.AntiXray;
+import com.echubbuck.admintools.antixray.interfaces.IChunkPacket;
 import com.echubbuck.admintools.antixray.util.controller.ChunkPacketBlockControllerAntiXray;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.world.level.block.state.BlockState;
@@ -26,6 +28,13 @@ public final class ChunkPacketInfoAntiXray extends ChunkPacketInfo<BlockState> i
 
     @Override
     public void run() {
-        chunkPacketBlockControllerAntiXray.obfuscate(this);
+        try {
+            chunkPacketBlockControllerAntiXray.obfuscate(this);
+        } catch (RuntimeException e) {
+            AntiXray.LOGGER.error("Failed to obfuscate chunk {}; its ores may be visible", getChunk().getPos(), e);
+        } finally {
+            // An unreleased packet would block everything queued behind it for this player.
+            ((IChunkPacket) (Object) getChunkPacket()).antixray$setReady(true);
+        }
     }
 }

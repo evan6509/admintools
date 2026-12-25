@@ -61,7 +61,7 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
   `admintools.mixins.json` is `required: true` — a missed injection crashes the
   game, it does not just log.
 
-### Anti-xray (26.2)
+### Anti-xray (Fabric 26.2 and 26.3)
 
 - Fabric sources live under `com.echubbuck.admintools.antixray` and are adapted
   from DrexHD/AntiXray's MIT-licensed 26.1 branch. Keep the upstream license in
@@ -69,7 +69,16 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
 - `admintools-antixray.mixins.json` has 15 required server mixins covering chunk
   serialization, palette preparation, packet readiness, block updates, and
   world controller initialization. Its access widener is
-  `admintools.accesswidener`.
+  `admintools.accesswidener`. 26.3 uses `admintools-antixray-26-3.mixins.json`,
+  which only swaps in `ClientboundLevelChunkWithLightPacketMixin26_3` because the
+  chunk packet became a record. Keep the two lists otherwise identical.
+- `AntiXrayMixinPlugin` skips every engine mixin when `AntiXrayCompatibility`
+  finds `blindstone` or `antixray`. Do not replace this with a runtime flag: the
+  hooks alone break Blindstone's chunk delivery. Code outside the engine must not
+  assume `ServerLevel` implements `ILevel`.
+- Read scoped arguments with `Arguments.orNull` when another mod can reach the
+  hook without the vanilla send path. Obfuscation must always release its packet,
+  even on failure, or the player's connection stalls.
 - Fabric configuration is `config/admintools/antixray.toml`; `/admintools
   reload` rebuilds the controller for every loaded dimension.
 - With `usePermission = true`, OP4 and players granted
@@ -121,8 +130,9 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
 - Gradle 9.5.1 (wrapper); Loom 1.17.14.
 - Both Fabric targets use `net.fabricmc.fabric-loom` (non-obfuscated pipeline) and
   `--release 25`.
-- Dependencies: Gson 2.10.1, Fabric Loader, and Fabric API. No
-  third-party mod dependencies.
+- Dependencies: Gson 2.10.1, toml4j 0.7.2 (bundled, for
+  `antixray.toml`), Fabric Loader, and Fabric API. No third-party mod
+  dependencies.
 - Paper uses Paper API build 121 as `compileOnly` and bundles Gson 2.10.1.
 
 ### 26.2 API details
@@ -142,6 +152,8 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
   plain `main`-class runner (`ItemLogicTestRunner`), **not JUnit**.
 - `./gradlew :version-26-2:runGametest` — `@GameTest` methods, which live in
   `src/main/java/com/echubbuck/admintools/test/` (not `src/test`).
+- `runGametestBlindstone` (both Fabric modules) runs the same suite beside an
+  empty mod with Blindstone's ID and proves the anti-xray engine stays unloaded.
 - `./gradlew :paper-26-2:build` — compiles and packages the Paper adapter.
 
 - `./gradlew :version-26-3:runUnitTests` and `:version-26-3:runGametest` reuse

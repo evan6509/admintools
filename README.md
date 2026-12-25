@@ -90,9 +90,20 @@ compatible. Configuration is per dimension and supports three modes:
 - Mode `3` uses layered randomization and is recommended for slower client
   connections.
 
-Operators bypass obfuscation when `usePermission` is enabled. Other players can
-be granted `admintools.antixray.bypass` with `/adminaccess`. Changes are applied
-to all loaded dimensions by `/admintools reload`.
+It is on by default in the Overworld and Nether of both Fabric versions. Ores
+exposed to caves are sent as normal, and chests are never hidden.
+
+When `usePermission` is enabled, OP level 4 bypasses obfuscation and other
+players can be granted `admintools.antixray.bypass` with `/adminaccess`.
+`/admintools reload` applies changes to every dimension. Chunks that are already
+loaded keep their previous replacement blocks until they unload, so restart the
+server after turning anti-xray on or raising `maxBlockHeight`.
+
+**Blindstone:** when Blindstone is installed, AdminTools does not load its
+anti-xray at all, whatever `antixray.toml` says. Blindstone conceals the same
+blocks and rewrites the same packets. The standalone AntiXray mod has the same
+effect. The server log and `/admintools reload` say when this happens; every
+other AdminTools feature keeps working.
 
 Paper 26.2 already performs anti-xray inside its optimized chunk pipeline.
 Enable and configure that native engine in `config/paper-world-defaults.yml`
@@ -156,6 +167,7 @@ Artifacts:
 ./gradlew :version-26-2:runGametest    # @GameTest suite
 ./gradlew :version-26-3:runUnitTests
 ./gradlew :version-26-3:runGametest
+./gradlew :version-26-3:runGametestBlindstone # same suite beside a stand-in Blindstone (also 26.2)
 ./gradlew :paper-26-2:build           # Paper compile/package check
 python3 tests/test_fabric_targets.py
 python3 tests/test_fabric_targets.py --jars # after building both Fabric jars

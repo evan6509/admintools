@@ -24,7 +24,24 @@ public class ItemLogicTestRunner {
         ItemLedgerTest.run();
         PermissionManagerTest.run();
         ConfigManagerTest.run();
+        AntiXrayCompatibilityTest.run();
         System.out.println("[AdminTools] ALL UNIT TESTS PASSED");
+    }
+
+    private static final class AntiXrayCompatibilityTest {
+        static void run() {
+            isTrue(conflict().isEmpty(), "anti-xray must be active without a conflicting mod");
+            isTrue(conflict("admintools", "fabric-api").isEmpty(), "unrelated mods must not disable anti-xray");
+            isTrue(conflict("admintools", "blindstone").equals(java.util.Optional.of("blindstone")),
+                    "Blindstone must disable anti-xray");
+            isTrue(conflict("antixray").equals(java.util.Optional.of("antixray")),
+                    "a standalone AntiXray install must disable the integrated copy");
+        }
+
+        private static java.util.Optional<String> conflict(String... installed) {
+            return com.echubbuck.admintools.antixray.AntiXrayCompatibility.conflictingMod(
+                    Set.of(installed)::contains);
+        }
     }
 
     // ---- assertions ----

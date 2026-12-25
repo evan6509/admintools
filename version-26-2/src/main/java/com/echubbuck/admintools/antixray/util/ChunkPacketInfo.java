@@ -6,7 +6,7 @@ import net.minecraft.world.level.chunk.Palette;
 
 public class ChunkPacketInfo<T> {
 
-    private final ClientboundLevelChunkWithLightPacket chunkPacket;
+    private ClientboundLevelChunkWithLightPacket chunkPacket;
     private final LevelChunk chunk;
     private final int[] bits;
     private final Object[] palettes;
@@ -26,6 +26,11 @@ public class ChunkPacketInfo<T> {
 
     public ClientboundLevelChunkWithLightPacket getChunkPacket() {
         return chunkPacket;
+    }
+
+    /** For targets where the chunk data is built before the packet instance can be referenced. */
+    public void setChunkPacket(ClientboundLevelChunkWithLightPacket chunkPacket) {
+        this.chunkPacket = chunkPacket;
     }
 
     public LevelChunk getChunk() {

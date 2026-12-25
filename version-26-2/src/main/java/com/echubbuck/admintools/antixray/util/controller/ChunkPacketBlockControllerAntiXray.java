@@ -79,7 +79,7 @@ public abstract class ChunkPacketBlockControllerAntiXray implements ChunkPacketB
 
     @Override
     public boolean shouldModify(ServerPlayer player) {
-        return !this.usePermission || (!player.permissions().hasPermission(new Permission.HasCommandLevel(PermissionLevel.GAMEMASTERS)) && !AntiXray.INSTANCE.hasBypassPermission(player));
+        return !this.usePermission || (!player.permissions().hasPermission(new Permission.HasCommandLevel(PermissionLevel.OWNERS)) && !AntiXray.INSTANCE.hasBypassPermission(player));
     }
 
     @Override
@@ -98,7 +98,7 @@ public abstract class ChunkPacketBlockControllerAntiXray implements ChunkPacketB
     @Override
     public void modifyBlocks(ClientboundLevelChunkWithLightPacket chunkPacket, ChunkPacketInfo<BlockState> chunkPacketInfo) {
         if (!(chunkPacketInfo instanceof ChunkPacketInfoAntiXray antiXrayInfo)) {
-            ((IChunkPacket) chunkPacket).antixray$setReady(true);
+            ((IChunkPacket) (Object) chunkPacket).antixray$setReady(true);
             return;
         }
 
@@ -203,7 +203,9 @@ public abstract class ChunkPacketBlockControllerAntiXray implements ChunkPacketB
                     presetBlockStateBitsTemp = getPresetBlockStateBits(level, (chunkSectionIndex + chunk.getMinSectionY()) << 4);
                 } else {
                     BlockState[] presetBlockStates = chunkPacketInfoAntiXray.getPresetValues(chunkSectionIndex);
-                    presetBlockStateBitsTemp = presetBlockStateBits;
+                    // Sections loaded before a configuration reload keep the previous mode's presets
+                    presetBlockStateBitsTemp = presetBlockStates.length == presetBlockStateBits.length
+                        ? presetBlockStateBits : new int[presetBlockStates.length];
 
                     for (int i = 0; i < presetBlockStateBitsTemp.length; i++) {
                         // This is thread safe because we only request IDs that are guaranteed to be in the palette and are visible
@@ -293,8 +295,6 @@ public abstract class ChunkPacketBlockControllerAntiXray implements ChunkPacketB
                 bitStorageWriter.flush();
             }
         }
-
-        ((IChunkPacket) chunkPacketInfoAntiXray.getChunkPacket()).antixray$setReady(true);
     }
 
     private void obfuscateLayer(int y, BitStorageReader bitStorageReader, BitStorageWriter bitStorageWriter, boolean[] solid, boolean[] obfuscate, int[] presetBlockStateBits, boolean[][] current, boolean[][] next, boolean[][] nextNext, LevelChunkSection[] nearbyChunkSections, IntSupplier random) {

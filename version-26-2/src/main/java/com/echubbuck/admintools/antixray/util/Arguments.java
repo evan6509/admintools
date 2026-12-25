@@ -20,4 +20,9 @@ public class Arguments {
     public static final ScopedValue<IClientboundChunkBatchStartPacket> BATCH_START_PACKET = ScopedValue.newInstance();
     public static final ScopedValue<ServerGamePacketListenerImpl> PACKET_LISTENER = ScopedValue.newInstance();
     public static final ScopedValue<List<?>> PALETTE_ENTRIES = ScopedValue.newInstance();
+
+    /** Null when unbound: other mods build chunk packets and sections without the vanilla send path. */
+    public static <T> T orNull(ScopedValue<T> argument) {
+        return argument.isBound() ? argument.get() : null;
+    }
 }
