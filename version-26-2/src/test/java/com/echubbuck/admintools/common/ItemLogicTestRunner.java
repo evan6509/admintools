@@ -24,7 +24,50 @@ public class ItemLogicTestRunner {
         ItemLedgerTest.run();
         PermissionManagerTest.run();
         ConfigManagerTest.run();
+        AntiXrayCompatibilityTest.run();
+        AntiXrayConfigTest.run();
         System.out.println("[AdminTools] ALL UNIT TESTS PASSED");
+    }
+
+    private static final class AntiXrayCompatibilityTest {
+        static void run() {
+            isTrue(conflict().isEmpty(), "anti-xray must be active without a conflicting mod");
+            isTrue(conflict("admintools", "fabric-api").isEmpty(), "unrelated mods must not disable anti-xray");
+            isTrue(conflict("admintools", "blindstone").equals(java.util.Optional.of("blindstone")),
+                    "Blindstone must disable anti-xray");
+            isTrue(conflict("antixray").equals(java.util.Optional.of("antixray")),
+                    "a standalone AntiXray install must disable the integrated copy");
+        }
+
+        private static java.util.Optional<String> conflict(String... installed) {
+            return com.echubbuck.admintools.antixray.AntiXrayCompatibility.conflictingMod(
+                    Set.of(installed)::contains);
+        }
+    }
+
+    private static final class AntiXrayConfigTest {
+        static void run() throws Exception {
+            try (var packaged = ItemLogicTestRunner.class.getResourceAsStream("/antixray.toml")) {
+                eq(List.of(), com.echubbuck.admintools.antixray.config.ConfigValidator.problems(
+                        new com.moandjiezana.toml.Toml().read(packaged)), "packaged anti-xray configuration");
+            }
+            eq(List.of(), problems("[custom]\nenabled = false\nhiddenBlocks = []\nunrelated = 1"), "valid table");
+            eq(List.of("enabled must be true or false"), problems("enabled = 1"), "wrong default");
+            eq(List.of("[the_nether] enabled must be true or false"),
+                    problems("[the_nether]\nenabled = \"true\""), "quoted boolean");
+            eq(List.of("['minecraft:the_end'] engineMode must be a whole number"),
+                    problems("['minecraft:the_end']\nengineMode = \"1\""), "quoted dimension");
+            eq(List.of("[a] maxBlockHeight must be a whole number", "[a] updateRadius must be a whole number"),
+                    problems("[a]\nupdateRadius = 1.5\nmaxBlockHeight = 99999999999"), "numbers");
+            eq(List.of("[a] hiddenBlocks must be a list of quoted block names",
+                    "[a] replacementBlocks must be a list of quoted block names"),
+                    problems("[a]\nhiddenBlocks = \"stone\"\nreplacementBlocks = [1, 2]"), "block lists");
+        }
+
+        private static List<String> problems(String toml) {
+            return com.echubbuck.admintools.antixray.config.ConfigValidator.problems(
+                    new com.moandjiezana.toml.Toml().read(toml));
+        }
     }
 
     // ---- assertions ----

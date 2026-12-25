@@ -7,6 +7,7 @@ base {
 }
 
 loom {
+    accessWidenerPath = file("../version-26-2/src/main/resources/admintools.accesswidener")
     mods {
         admintools {
             sourceSet sourceSets.main
@@ -17,6 +18,12 @@ loom {
             // Runs the @GameTest methods in com.echubbuck.admintools.test.
             server()
             vmArg "-Dfabric-api.gametest"
+        }
+        gametestBlindstone {
+            // Same tests beside a stand-in mod using Blindstone's ID: anti-xray must not load.
+            server()
+            vmArg "-Dfabric-api.gametest"
+            vmArg "-Dfabric.addMods=${layout.buildDirectory.file('blindstone-stand-in.jar').get().asFile}"
         }
     }
 }
@@ -31,6 +38,7 @@ dependencies {
     implementation("net.fabricmc:fabric-loader:${loader_version_26_3}")
     implementation("net.fabricmc.fabric-api:fabric-api:${fabric_api_version_26_3}")
     implementation("com.google.code.gson:gson:2.10.1")
+    implementation(include("com.moandjiezana.toml:toml4j:0.7.2"))
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -55,6 +63,18 @@ tasks.register("runUnitTests", JavaExec) {
     mainClass = "com.echubbuck.admintools.common.ItemLogicTestRunner"
 }
 
+def blindstoneStandIn = tasks.register("blindstoneStandIn", Jar) {
+    description = "Builds an empty mod with Blindstone's ID for the suppression GameTests."
+    destinationDirectory = layout.buildDirectory
+    archiveFileName = "blindstone-stand-in.jar"
+    from(resources.text.fromString('{"schemaVersion": 1, "id": "blindstone", "version": "0.0.0-test"}')) {
+        rename { "fabric.mod.json" }
+    }
+}
+tasks.matching { it.name == "runGametestBlindstone" }.configureEach {
+    dependsOn(blindstoneStandIn)
+}
+
 java {
     withSourcesJar()
     sourceCompatibility = JavaVersion.VERSION_25
@@ -74,6 +94,7 @@ sourceSets {
         resources.srcDirs += ["../version-26-2/src/main/resources"]
         resources.exclude "fabric.mod.json"
         resources.exclude "admintools.mixins.json"
+        resources.exclude "admintools-antixray.mixins.json"
     }
     test.java.srcDirs = ["../version-26-2/src/test/java"]
 }

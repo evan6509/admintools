@@ -3,7 +3,7 @@
     "id": "admintools",
     "version": "${version}",
     "name": "AdminTools",
-    "description": "Server-authoritative admin tools for inventory inspection, item tracking, and container auditing.",
+    "description": "Server-authoritative inventory inspection, item tracking, container auditing, and anti-xray.",
     "authors": ["echubbuck"],
     "contact": {},
     "license": "MIT",
@@ -11,14 +11,16 @@
     "environment": "server",
     "entrypoints": {
         "main": ["com.echubbuck.admintools.AdminToolsMod"],
-        "fabric-gametest": ["com.echubbuck.admintools.test.AdminToolsGameTests", "com.echubbuck.admintools.test.AdminTools26_3GameTests"]
+        "fabric-gametest": ["com.echubbuck.admintools.test.AdminToolsGameTests", "com.echubbuck.admintools.test.AntiXrayGameTests", "com.echubbuck.admintools.test.AdminTools26_3GameTests"]
     },
     "mixins": [
-        "admintools-26-3.mixins.json"
+        "admintools-26-3.mixins.json",
+        "admintools-antixray-26-3.mixins.json"
     ],
+    "accessWidener": "admintools.accesswidener",
     "depends": {
         "fabricloader": ">=0.19.3",
-        "fabric-api": ">=0.165.0",
+        "fabric-api": ">=0.163.0",
         "minecraft": "26.3",
         "java": ">=25"
     }

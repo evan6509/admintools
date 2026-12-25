@@ -1,6 +1,7 @@
 package com.echubbuck.admintools.commands;
 
 import com.echubbuck.admintools.AdminToolsMod;
+import com.echubbuck.admintools.antixray.AntiXrayCompatibility;
 import com.mojang.brigadier.CommandDispatcher;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -16,7 +17,7 @@ public final class AdminToolsCommand {
                 .requires(source -> source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER))
                 .then(Commands.literal("reload")
                         .executes(ctx -> {
-                            boolean loaded = AdminToolsMod.reloadConfiguration();
+                            boolean loaded = AdminToolsMod.reloadConfiguration(ctx.getSource().getServer());
                             if (!loaded) {
                                 ctx.getSource().sendFailure(Component.literal(
                                         "One or more AdminTools files failed validation; invalid files kept their previous settings. Check the server log."));
@@ -24,6 +25,9 @@ public final class AdminToolsCommand {
                             }
                             ctx.getSource().sendSuccess(() -> Component.literal(
                                     "§aReloaded AdminTools configuration and per-player access."), true);
+                            AntiXrayCompatibility.conflict().ifPresent(mod -> ctx.getSource().sendSuccess(
+                                    () -> Component.literal("§eIntegrated anti-xray is disabled because '"
+                                            + mod + "' is installed."), false));
                             AdminToolsMod.getActionLogger().log(ctx.getSource().getTextName(),
                                     "RELOAD", "admintools", "success");
                             return 1;

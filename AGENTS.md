@@ -28,6 +28,7 @@ build has the following targets (26.3 is an unreleased review-branch port):
 | Item identity & anti-dupe (26.2) | `/itemtrace <uuid> [page]` | Per-stack persistent identity (`admintools:uid` inside vanilla custom data), paged durable movement log, duplicate detection |
 | Admin item give/remove (26.2) | `/adminitem give\|remove` | Grants items with `ADMIN_GIVE` identity / removes items with `ADMIN_REMOVE` |
 | Container audit | `/containertrace <x> <y> <z> [dimension]` | Shared-session audit for chests (including double chests), barrels, and shulker boxes |
+| Anti-xray | Packet obfuscation | Fabric integrates the attributed DrexHD/AntiXray engine; Paper uses its native anti-xray pipeline |
 
 Gating: viewer/trace/item commands accept their per-player permission node or
 OP4 (`Permissions.COMMANDS_GAMEMASTER`). `/adminaccess` itself requires OP4.
@@ -60,6 +61,33 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
   `admintools.mixins.json` is `required: true` — a missed injection crashes the
   game, it does not just log.
 
+### Anti-xray (Fabric 26.2 and 26.3)
+
+- Fabric sources live under `com.echubbuck.admintools.antixray` and are adapted
+  from DrexHD/AntiXray's MIT-licensed 26.1 branch. Keep the upstream license in
+  the JAR and update `THIRD_PARTY_NOTICES.md` if the provenance changes.
+- `admintools-antixray.mixins.json` has 15 required server mixins covering chunk
+  serialization, palette preparation, packet readiness, block updates, and
+  world controller initialization. Its access widener is
+  `admintools.accesswidener`. 26.3 uses `admintools-antixray-26-3.mixins.json`,
+  which only swaps in `ClientboundLevelChunkWithLightPacketMixin26_3` because the
+  chunk packet became a record. Keep the two lists otherwise identical.
+- `AntiXrayMixinPlugin` skips every engine mixin when `AntiXrayCompatibility`
+  finds `blindstone` or `antixray`. Do not replace this with a runtime flag: the
+  hooks alone break Blindstone's chunk delivery. Code outside the engine must not
+  assume `ServerLevel` implements `ILevel`.
+- Read scoped arguments with `Arguments.orNull` when another mod can reach the
+  hook without the vanilla send path. Obfuscation must always release its packet,
+  even on failure, or the player's connection stalls.
+- Fabric configuration is `config/admintools/antixray.toml`; `/admintools
+  reload` rebuilds the controller for every loaded dimension. `Config.read`
+  validates types, and the reload builds every controller before replacing any;
+  keep it all-or-nothing. New settings need an entry in `ConfigValidator`.
+- With `usePermission = true`, OP4 and players granted
+  `admintools.antixray.bypass` see unobfuscated chunks.
+- Do not port these server internals into `paper-26-2`; Paper already runs its
+  own optimized anti-xray implementation from its world configuration.
+
 ### Paper adapter (26.2)
 
 - `paper-26-2/` is a normal Paper plugin with `plugin.yml`; it targets pinned
@@ -81,7 +109,7 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
 - **Fabric 26.3 reuses the canonical implementation and logic tests, with target-specific adapters.**
   It adds a 26.3 player-drop mixin/config and a focused GameTest for the changed
   `LivingEntity.drop` signature; its own `fabric.mod.json` and mixin config select
-  exact Minecraft 26.3, Loader 0.19.3, and Fabric API 0.165.0+26.3. Both Fabric
+  exact Minecraft 26.3, Loader 0.19.3, and Fabric API 0.163.0+26.3. Both Fabric
   metadata files require their exact Minecraft version, and GameTest classes/entrypoints
   are excluded from production jars. The 26.3 build and all 18 GameTests passed on
   2026-10-24; connected-client/manual gameplay remains unverified.
@@ -104,8 +132,9 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
 - Gradle 9.5.1 (wrapper); Loom 1.17.14.
 - Both Fabric targets use `net.fabricmc.fabric-loom` (non-obfuscated pipeline) and
   `--release 25`.
-- Dependencies: Gson 2.10.1, Fabric Loader, and Fabric API. No
-  third-party mod dependencies.
+- Dependencies: Gson 2.10.1, toml4j 0.7.2 (bundled, for
+  `antixray.toml`), Fabric Loader, and Fabric API. No third-party mod
+  dependencies.
 - Paper uses Paper API build 121 as `compileOnly` and bundles Gson 2.10.1.
 
 ### 26.2 API details
@@ -125,11 +154,15 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
   plain `main`-class runner (`ItemLogicTestRunner`), **not JUnit**.
 - `./gradlew :version-26-2:runGametest` — `@GameTest` methods, which live in
   `src/main/java/com/echubbuck/admintools/test/` (not `src/test`).
+- `runGametestBlindstone` (both Fabric modules) runs the same suite beside an
+  empty mod with Blindstone's ID and proves the anti-xray engine stays unloaded.
 - `./gradlew :paper-26-2:build` — compiles and packages the Paper adapter.
 
 - `./gradlew :version-26-3:runUnitTests` and `:version-26-3:runGametest` reuse
   the canonical suites. Use Java 25 and `--no-daemon --max-workers=1`.
 - `python3 tests/test_fabric_targets.py [--jars]` checks target contracts.
+- 26.3 builds against Fabric API 0.163.0 because Blindstone pins it exactly. Test
+  newer versions with `-Pfabric_api_version_26_3=0.165.0+26.3` before raising it.
 - Current public v1.0.0 contains only Fabric 26.2 and Paper 26.2 artifacts.
   Fabric 26.3 is unreleased; connected-client/manual gameplay remains outstanding.
 

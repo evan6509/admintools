@@ -1,6 +1,8 @@
 package com.echubbuck.admintools;
 
 import com.echubbuck.admintools.common.*;
+import com.echubbuck.admintools.antixray.AdminToolsAntiXray;
+import com.echubbuck.admintools.antixray.AntiXrayCompatibility;
 import com.echubbuck.admintools.container.ContainerAuditTracker;
 import com.echubbuck.admintools.commands.*;
 import com.echubbuck.admintools.gui.*;
@@ -18,6 +20,8 @@ public class AdminToolsMod implements ModInitializer {
     private static PermissionManager permissionManager;
     private static ActionLogger actionLogger;
     private static ConfigManager configManager;
+    /** Null when another installed mod replaces the integrated engine. */
+    private static AdminToolsAntiXray antiXray;
 
     private static ItemLedger itemLedger;
     private static ItemIdentityManager itemIdentityManager;
@@ -31,6 +35,10 @@ public class AdminToolsMod implements ModInitializer {
         permissionManager = new PermissionManager();
         actionLogger = new ActionLogger();
         configManager = new ConfigManager();
+        AntiXrayCompatibility.conflict().ifPresentOrElse(
+                mod -> System.out.println("[AdminTools] Detected mod '" + mod
+                        + "'; the integrated anti-xray is disabled"),
+                () -> antiXray = new AdminToolsAntiXray());
 
         itemLedger = new ItemLedger();
         itemIdentityManager = new ItemIdentityManager(itemLedger);
@@ -103,11 +111,12 @@ public class AdminToolsMod implements ModInitializer {
     public static ActionLogger getActionLogger() { return actionLogger; }
     public static ConfigManager getConfigManager() { return configManager; }
 
-    public static boolean reloadConfiguration() {
+    public static boolean reloadConfiguration(net.minecraft.server.MinecraftServer server) {
         boolean configLoaded = configManager.load();
         boolean permissionsLoaded = permissionManager.load();
+        boolean antiXrayLoaded = antiXray == null || antiXray.reload(server);
         if (configLoaded) applyConfiguration();
-        return configLoaded && permissionsLoaded;
+        return configLoaded && permissionsLoaded && antiXrayLoaded;
     }
 
     private static void applyConfiguration() {
