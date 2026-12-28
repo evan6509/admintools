@@ -15,7 +15,7 @@ public class EnderSeeCommand {
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("endersee")
-                .requires(src -> AdminToolsMod.hasAccess(src, PermissionNodes.ENDERSEE))
+                .requires(CommandCompat.hasAny(PermissionNodes.ENDERSEE))
                 .then(Commands.argument("player", EntityArgument.player())
                         .executes(ctx -> execute(ctx.getSource(), EntityArgument.getPlayer(ctx, "player")))));
     }

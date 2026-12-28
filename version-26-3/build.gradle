@@ -114,3 +114,5 @@ jar {
         }
     }
 }
+
+sourceSets.main.java.srcDir(rootProject.file("version-26-2/src/compat/java"))

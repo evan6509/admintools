@@ -46,7 +46,7 @@ public class InvSeeScreenHandler extends ChestMenu {
         // slots for read-only-aware ones now that we have access to `this.slots`.
         for (int i = 0; i < TARGET_SLOTS; i++) {
             Slot original = this.slots.get(i);
-            Slot replacement = new Slot(original.container, i, original.x, original.y) {
+            Slot replacement = new ViewerSlot(original.container, i, original.x, original.y) {
                 @Override
                 public boolean mayPlace(ItemStack stack) {
                     return editable;

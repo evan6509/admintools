@@ -22,7 +22,7 @@ public class ItemTraceCommand {
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("itemtrace")
-                .requires(src -> AdminToolsMod.hasAccess(src, PermissionNodes.ITEMTRACE))
+                .requires(CommandCompat.hasAny(PermissionNodes.ITEMTRACE))
                 .then(Commands.argument("uid", StringArgumentType.word())
                         .executes(ctx -> execute(ctx.getSource(), StringArgumentType.getString(ctx, "uid"), 1))
                         .then(Commands.argument("page", IntegerArgumentType.integer(1, 100))

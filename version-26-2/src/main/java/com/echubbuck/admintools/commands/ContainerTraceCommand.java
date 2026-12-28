@@ -29,7 +29,7 @@ public final class ContainerTraceCommand {
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("containertrace")
-                .requires(src -> AdminToolsMod.hasAccess(src, PermissionNodes.CONTAINERTRACE))
+                .requires(CommandCompat.hasAny(PermissionNodes.CONTAINERTRACE))
                 .then(Commands.argument("x", IntegerArgumentType.integer())
                         .then(Commands.argument("y", IntegerArgumentType.integer())
                                 .then(Commands.argument("z", IntegerArgumentType.integer())

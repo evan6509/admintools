@@ -7,9 +7,9 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
-import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.commands.arguments.GameProfileArgument;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.permissions.PermissionCheck;
 import net.minecraft.server.permissions.Permissions;
 import net.minecraft.server.players.NameAndId;
 
@@ -22,10 +22,10 @@ public final class AdminAccessCommand {
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         var permission = Commands.argument("permission", StringArgumentType.greedyString())
-                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(PermissionNodes.VALUES, builder));
+                .suggests(CommandCompat.permissions());
 
         dispatcher.register(Commands.literal("adminaccess")
-                .requires(source -> source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER))
+                .requires(Commands.hasPermission(new PermissionCheck.Require(Permissions.COMMANDS_GAMEMASTER)))
                 .then(Commands.literal("grant")
                         .then(Commands.argument("player", GameProfileArgument.gameProfile())
                                 .then(permission.executes(ctx -> change(ctx.getSource(),
@@ -34,7 +34,7 @@ public final class AdminAccessCommand {
                 .then(Commands.literal("remove")
                         .then(Commands.argument("player", GameProfileArgument.gameProfile())
                                 .then(Commands.argument("permission", StringArgumentType.greedyString())
-                                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(PermissionNodes.VALUES, builder))
+                                        .suggests(CommandCompat.permissions())
                                         .executes(ctx -> change(ctx.getSource(),
                                                 GameProfileArgument.getGameProfiles(ctx, "player"),
                                                 StringArgumentType.getString(ctx, "permission"), false)))))
