@@ -4,6 +4,7 @@ import com.echubbuck.admintools.AdminToolsMod;
 import com.echubbuck.admintools.common.PermissionNodes;
 import com.echubbuck.admintools.gui.EnderSeeScreenHandler;
 import com.echubbuck.admintools.gui.InvSeeScreenHandler;
+import com.echubbuck.admintools.identity.ItemUidComponent;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.commands.ParseBox;
@@ -58,6 +59,22 @@ public class AdminTools26_4GameTests {
         } catch (CommandSyntaxException denied) {
             return false;
         }
+    }
+
+    @GameTest
+    public void itemCommandsExecuteWithParsedArguments(GameTestHelper helper) {
+        ServerPlayer player = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+        var commands = helper.getLevel().getServer().getCommands();
+        var source = player.createCommandSourceStack().withPermission(PermissionSet.ALL_PERMISSIONS)
+                .withSuppressedOutput();
+        commands.performPrefixedCommand(source, "adminitem give @s minecraft:diamond 3");
+        ItemStack stack = player.getInventory().getItem(0);
+        helper.assertTrue(stack.is(Items.DIAMOND) && stack.getCount() == 3 && ItemUidComponent.has(stack),
+                "give did not deliver three identified diamonds");
+        commands.performPrefixedCommand(source, "adminitem remove @s minecraft:diamond 2");
+        helper.assertTrue(player.getInventory().getItem(0).getCount() == 1,
+                "remove did not respect the parsed count");
+        helper.succeed();
     }
 
     @GameTest
