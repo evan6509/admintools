@@ -10,7 +10,7 @@
     "environment": "server",
     "entrypoints": {
         "main": ["com.echubbuck.admintools.AdminToolsMod"],
-        "fabric-gametest": ["com.echubbuck.admintools.test.AdminToolsGameTests", "com.echubbuck.admintools.test.AntiXrayGameTests", "com.echubbuck.admintools.test.AdminTools26_3GameTests"]
+        "fabric-gametest": ["com.echubbuck.admintools.test.AdminToolsGameTests", "com.echubbuck.admintools.test.AntiXrayGameTests", "com.echubbuck.admintools.test.AdminTools26_3GameTests", "com.echubbuck.admintools.test.AdminTools26_4GameTests"]
     },
     "mixins": [
         "admintools-26-3.mixins.json",

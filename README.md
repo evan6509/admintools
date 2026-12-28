@@ -1,8 +1,8 @@
 # AdminTools
 
-Server-authoritative admin tools for Minecraft 26.2, 26.3 and 26.4 on Fabric and 26.2 on Paper. View
-player inventories and ender chests in vanilla GUIs, manage per-player command
-access, and audit item and container movement.
+Server-authoritative admin tools for Minecraft 26.2, 26.3, 26.4 and 26.4.1 on Fabric
+and 26.2 on Paper. View player inventories and ender chests in vanilla GUIs,
+manage per-player command access, and audit item and container movement.
 
 ## Supported versions
 
@@ -11,12 +11,14 @@ access, and audit item and container movement.
 | `version-26-2` | Fabric | 26.2 | 25 | Loader >= 0.19.3, Fabric API >= 0.154.2 |
 | `version-26-3` | Fabric | 26.3 | 25 | Loader >= 0.19.3, Fabric API >= 0.163.0 |
 | `version-26-4` | Fabric | 26.4 | 25 | Loader >= 0.20.1, Fabric API >= 0.169.4 |
+| `version-26-4-1` | Fabric | 26.4.1 | 25 | Loader >= 0.20.1, Fabric API >= 0.170.1 |
 | `paper-26-2` | Paper | 26.2 | 25 | Paper API 26.2 build 121 |
 
 Each Fabric JAR requires the exact Minecraft version in its filename.
 As of 2026-12-27, [Paper's API
 repository](https://repo.papermc.io/repository/maven-public/io/papermc/paper/paper-api/maven-metadata.xml)
-lists only alpha builds for 26.4. The Paper module still targets stable 26.2.
+lists only alpha builds for 26.4 and alpha or beta builds for 26.4.1.
+The Paper module still targets stable 26.2.
 
 The modules build server JARs. Install exactly one artifact for
 the server platform; clients do not install AdminTools.
@@ -158,6 +160,7 @@ Use the Gradle 9.9.4 wrapper with Java 25 and Loom 1.20.2.
 ./gradlew :version-26-2:build   # Fabric 26.2
 ./gradlew :version-26-3:build   # Fabric 26.3
 ./gradlew :version-26-4:build   # Fabric 26.4
+./gradlew :version-26-4-1:build # Fabric 26.4.1
 ./gradlew :paper-26-2:build     # Paper
 ```
 
@@ -166,6 +169,7 @@ Local builds use version `1.0.0` by default.
 - `version-26-2/build/libs/admintools-26.2-1.0.0.jar`
 - `version-26-3/build/libs/admintools-26.3-1.0.0.jar`
 - `version-26-4/build/libs/admintools-26.4-1.0.0.jar`
+- `version-26-4-1/build/libs/admintools-26.4.1-1.0.0.jar`
 - `paper-26-2/build/libs/admintools-paper-26.2-1.0.0.jar`
 
 ## Testing
@@ -181,9 +185,9 @@ python3 tests/test_fabric_targets.py --jars  # after building all Fabric jars
 ```
 
 Prefix a task with its module for a single version, for example
-`./gradlew :version-26-4:runGametest`. The 26.4 tests exercise command parsing
-and permissions, giving and removing items, viewer slot sections, registry
-sync, container audit and anti-xray checks. The Blindstone stand-in verifies
+`./gradlew :version-26-4:runGametest`. The 26.4 and 26.4.1 suites cover command
+parsing and permissions, giving and removing items, viewer slot sections,
+registry sync, container audits and anti-xray. The Blindstone stand-in verifies
 that the integrated engine stays unloaded. Connected-client gameplay and
 interoperability with the full Blindstone mod still require manual testing.
 

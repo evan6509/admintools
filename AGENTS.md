@@ -10,6 +10,7 @@ build has the following targets.
 | `version-26-2` | MC 26.2, Java 25 | `./gradlew :version-26-2:build` |
 | `version-26-3` | Fabric MC 26.3, Java 25 | `./gradlew :version-26-3:build` |
 | `version-26-4` | Fabric MC 26.4, Java 25 | `./gradlew :version-26-4:build` |
+| `version-26-4-1` | Fabric MC 26.4.1, Java 25 | `./gradlew :version-26-4-1:build` |
 | `paper-26-2` | Paper 26.2, Java 25 | `./gradlew :paper-26-2:build` |
 
 - `build-26-2/` is a **stale standalone snapshot** (git-tracked, predates the item
@@ -70,7 +71,7 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
 - `admintools-antixray.mixins.json` has 15 required server mixins covering chunk
   serialization, palette preparation, packet readiness, block updates, and
   world controller initialization. Its access widener is
-  `admintools.accesswidener`. 26.3 and 26.4 use `admintools-antixray-26-3.mixins.json`,
+  `admintools.accesswidener`. 26.3, 26.4 and 26.4.1 use `admintools-antixray-26-3.mixins.json`,
   which only swaps in `ClientboundLevelChunkWithLightPacketMixin26_3` because the
   chunk packet became a record. Keep the two lists otherwise identical.
 - `AntiXrayMixinPlugin` skips every engine mixin when `AntiXrayCompatibility`
@@ -111,8 +112,8 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
   canonical Java sources and logic tests. Fabric 26.2 and 26.3 add
   `version-26-2/src/compat/java` for command arguments, viewer slots and the
   legacy UID registration hook. The 26.3 module provides the player-drop
-  and chunk-packet record mixins shared with 26.4.
-- **Fabric 26.4.** `gradle/fabric-26-4.gradle` selects the 26.3 mixin configs and
+  and chunk-packet record mixins shared with 26.4 and 26.4.1.
+- **Fabric 26.4 and 26.4.1.** `gradle/fabric-26-4.gradle` selects the 26.3 mixin configs and
   `version-26-4/src/main/java` adapters. Use serializable Minecraft arguments,
   Fabric permission predicates and server-only suggestions. Register the legacy
   UID at the built-in root builder's freeze so it stays last in registry order.
@@ -169,7 +170,7 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
 - 26.3 builds against Fabric API 0.163.0 because Blindstone pins it exactly. Test
   newer versions with `-Pfabric_api_version_26_3=0.165.0+26.3` before raising it.
 - Use `./gradlew runGametest runGametestBlindstone` to exercise every Fabric
-  target. The 26.4 suite also checks per-player command permissions and vanilla
+  target. The 26.4 and 26.4.1 suites also check per-player command permissions and vanilla
   container slot sections. Connected-client gameplay remains unverified.
 
 ## Manual testing (26.2)
