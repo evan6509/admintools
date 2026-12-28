@@ -1,6 +1,6 @@
 # AdminTools
 
-Server-authoritative admin tools for Minecraft 26.2/26.3 on Fabric and 26.2 on Paper. View
+Server-authoritative admin tools for Minecraft 26.2, 26.3 and 26.4 on Fabric and 26.2 on Paper. View
 player inventories and ender chests in vanilla GUIs, manage per-player command
 access, and audit item and container movement.
 
@@ -9,11 +9,14 @@ access, and audit item and container movement.
 | Module | Platform | Minecraft | Java | Platform version |
 |---|---|---|---|---|
 | `version-26-2` | Fabric | 26.2 | 25 | Loader >= 0.19.3, Fabric API >= 0.154.2 |
-| `version-26-3` | Fabric (review branch) | 26.3 | 25 | Loader >= 0.19.3, Fabric API >= 0.163.0 |
+| `version-26-3` | Fabric | 26.3 | 25 | Loader >= 0.19.3, Fabric API >= 0.163.0 |
+| `version-26-4` | Fabric | 26.4 | 25 | Loader >= 0.20.1, Fabric API >= 0.169.4 |
 | `paper-26-2` | Paper | 26.2 | 25 | Paper API 26.2 build 121 |
 
-The current published **v1.0.0 release contains only Fabric 26.2 and Paper 26.2 artifacts**.
-Fabric 26.3 is available as source on this review branch and is not yet released.
+Each Fabric JAR requires the exact Minecraft version in its filename.
+As of 2026-12-27, [Paper's API
+repository](https://repo.papermc.io/repository/maven-public/io/papermc/paper/paper-api/maven-metadata.xml)
+lists only alpha builds for 26.4. The Paper module still targets stable 26.2.
 
 The modules build server JARs. Install exactly one artifact for
 the server platform; clients do not install AdminTools.
@@ -90,7 +93,7 @@ compatible. Configuration is per dimension and supports three modes:
 - Mode `3` uses layered randomization and is recommended for slower client
   connections.
 
-It is on by default in the Overworld and Nether of both Fabric versions. Ores
+It is on by default in the Overworld and Nether on all Fabric versions. Ores
 exposed to caves are sent as normal, and chests are never hidden.
 
 When `usePermission` is enabled, OP level 4 bypasses obfuscation and other
@@ -149,45 +152,40 @@ Available `/adminaccess` permission nodes:
 
 ## Building
 
-Requires the Gradle wrapper (Gradle 9.5.1, Loom 1.17.14):
+Use the Gradle 9.9.4 wrapper with Java 25 and Loom 1.20.2.
 
 ```bash
 ./gradlew :version-26-2:build   # Fabric 26.2
-./gradlew :version-26-3:build   # Fabric 26.3 (review branch)
+./gradlew :version-26-3:build   # Fabric 26.3
+./gradlew :version-26-4:build   # Fabric 26.4
 ./gradlew :paper-26-2:build     # Paper
 ```
 
-Artifacts:
+Local builds use version `1.0.0` by default.
 
 - `version-26-2/build/libs/admintools-26.2-1.0.0.jar`
-- `version-26-3/build/libs/admintools-26.3-1.0.0.jar` (unreleased)
+- `version-26-3/build/libs/admintools-26.3-1.0.0.jar`
+- `version-26-4/build/libs/admintools-26.4-1.0.0.jar`
 - `paper-26-2/build/libs/admintools-paper-26.2-1.0.0.jar`
 
 ## Testing
 
-```bash
-./gradlew :version-26-2:runUnitTests   # dependency-free logic tests
-./gradlew :version-26-2:runGametest    # @GameTest suite
-./gradlew :version-26-3:runUnitTests
-./gradlew :version-26-3:runGametest
-./gradlew :version-26-3:runGametestBlindstone # same suite beside a stand-in Blindstone (also 26.2)
-./gradlew :paper-26-2:build           # Paper compile/package check
-python3 tests/test_fabric_targets.py
-python3 tests/test_fabric_targets.py --jars # after building both Fabric jars
-```
-
 Use Java 25 and append `--no-daemon --max-workers=1` for sequential verification.
 
-### Verification status (2026-10-24)
+```bash
+./gradlew build runUnitTests                 # all Fabric targets and Paper tests
+python3 tests/test_fabric_targets.py
+python3 tests/test_fabric_targets.py --jars  # after building all Fabric jars
+./gradlew runGametest                        # each Fabric version
+./gradlew runGametestBlindstone              # same suites with an empty mod using Blindstone's ID
+```
 
-- The rerun Gradle build passed for Fabric 26.2, Fabric 26.3, and Paper 26.2.
-- The Fabric GameTest suites passed all 17 required tests on 26.2 and all 18 on
-  26.3. The 26.3-specific suite exercises a player drop and verifies one `DROP`
-  ledger event with the item UID preserved.
-- Both production Fabric JARs passed metadata and test-code exclusion checks.
-- These GameTests use a disposable harness. No connected vanilla-client or
-  manual gameplay smoke test was performed for this branch build. The 26.3
-  artifact remains unreleased and is not part of public v1.0.0.
+Prefix a task with its module for a single version, for example
+`./gradlew :version-26-4:runGametest`. The 26.4 tests exercise command parsing
+and permissions, giving and removing items, viewer slot sections, registry
+sync, container audit and anti-xray checks. The Blindstone stand-in verifies
+that the integrated engine stays unloaded. Connected-client gameplay and
+interoperability with the full Blindstone mod still require manual testing.
 
 Do not accept the EULA or run the manual server as part of automated verification.
 

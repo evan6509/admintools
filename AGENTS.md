@@ -3,12 +3,13 @@
 ## Project state
 
 Fabric mod providing server-authoritative admin tools. The multi-project Gradle
-build has the following targets (26.3 is an unreleased review-branch port):
+build has the following targets.
 
 | Module | Target | Build command |
 |---|---|---|
 | `version-26-2` | MC 26.2, Java 25 | `./gradlew :version-26-2:build` |
 | `version-26-3` | Fabric MC 26.3, Java 25 | `./gradlew :version-26-3:build` |
+| `version-26-4` | Fabric MC 26.4, Java 25 | `./gradlew :version-26-4:build` |
 | `paper-26-2` | Paper 26.2, Java 25 | `./gradlew :paper-26-2:build` |
 
 - `build-26-2/` is a **stale standalone snapshot** (git-tracked, predates the item
@@ -61,7 +62,7 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
   `admintools.mixins.json` is `required: true` — a missed injection crashes the
   game, it does not just log.
 
-### Anti-xray (Fabric 26.2 and 26.3)
+### Anti-xray (Fabric)
 
 - Fabric sources live under `com.echubbuck.admintools.antixray` and are adapted
   from DrexHD/AntiXray's MIT-licensed 26.1 branch. Keep the upstream license in
@@ -69,7 +70,7 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
 - `admintools-antixray.mixins.json` has 15 required server mixins covering chunk
   serialization, palette preparation, packet readiness, block updates, and
   world controller initialization. Its access widener is
-  `admintools.accesswidener`. 26.3 uses `admintools-antixray-26-3.mixins.json`,
+  `admintools.accesswidener`. 26.3 and 26.4 use `admintools-antixray-26-3.mixins.json`,
   which only swaps in `ClientboundLevelChunkWithLightPacketMixin26_3` because the
   chunk packet became a record. Keep the two lists otherwise identical.
 - `AntiXrayMixinPlugin` skips every engine mixin when `AntiXrayCompatibility`
@@ -106,13 +107,17 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
 
 ## Architecture — read before editing
 
-- **Fabric 26.3 reuses the canonical implementation and logic tests, with target-specific adapters.**
-  It adds a 26.3 player-drop mixin/config and a focused GameTest for the changed
-  `LivingEntity.drop` signature; its own `fabric.mod.json` and mixin config select
-  exact Minecraft 26.3, Loader 0.19.3, and Fabric API 0.163.0+26.3. Both Fabric
-  metadata files require their exact Minecraft version, and GameTest classes/entrypoints
-  are excluded from production jars. The 26.3 build and all 18 GameTests passed on
-  2026-10-24; connected-client/manual gameplay remains unverified.
+- **Fabric adapters.** All Fabric targets share `gradle/fabric.gradle`, the
+  canonical Java sources and logic tests. Fabric 26.2 and 26.3 add
+  `version-26-2/src/compat/java` for command arguments, viewer slots and the
+  legacy UID registration hook. The 26.3 module provides the player-drop
+  and chunk-packet record mixins shared with 26.4.
+- **Fabric 26.4.** `gradle/fabric-26-4.gradle` selects the 26.3 mixin configs and
+  `version-26-4/src/main/java` adapters. Use serializable Minecraft arguments,
+  Fabric permission predicates and server-only suggestions. Register the legacy
+  UID at the built-in root builder's freeze so it stays last in registry order.
+  Each module requires its exact Minecraft version. GameTest classes and
+  entrypoints are excluded from production jars.
 - **Common classes are vendored in `version-26-2`.** The module owns its copy of
   `com.echubbuck.admintools.common.*` under `src/main/java` and builds a
   self-contained jar. Platform-neutral files in that package are also compiled
@@ -129,8 +134,8 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
 
 ## Key build details
 
-- Gradle 9.5.1 (wrapper); Loom 1.17.14.
-- Both Fabric targets use `net.fabricmc.fabric-loom` (non-obfuscated pipeline) and
+- Gradle 9.9.4 (wrapper) and Loom 1.20.2.
+- All Fabric targets use `net.fabricmc.fabric-loom` (non-obfuscated pipeline) and
   `--release 25`.
 - Dependencies: Gson 2.10.1, toml4j 0.7.2 (bundled, for
   `antixray.toml`), Fabric Loader, and Fabric API. No third-party mod
@@ -154,7 +159,7 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
   plain `main`-class runner (`ItemLogicTestRunner`), **not JUnit**.
 - `./gradlew :version-26-2:runGametest` — `@GameTest` methods, which live in
   `src/main/java/com/echubbuck/admintools/test/` (not `src/test`).
-- `runGametestBlindstone` (both Fabric modules) runs the same suite beside an
+- `runGametestBlindstone` (all Fabric modules) runs the same suite beside an
   empty mod with Blindstone's ID and proves the anti-xray engine stays unloaded.
 - `./gradlew :paper-26-2:build` — compiles and packages the Paper adapter.
 
@@ -163,8 +168,9 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
 - `python3 tests/test_fabric_targets.py [--jars]` checks target contracts.
 - 26.3 builds against Fabric API 0.163.0 because Blindstone pins it exactly. Test
   newer versions with `-Pfabric_api_version_26_3=0.165.0+26.3` before raising it.
-- Current public v1.0.0 contains only Fabric 26.2 and Paper 26.2 artifacts.
-  Fabric 26.3 is unreleased; connected-client/manual gameplay remains outstanding.
+- Use `./gradlew runGametest runGametestBlindstone` to exercise every Fabric
+  target. The 26.4 suite also checks per-player command permissions and vanilla
+  container slot sections. Connected-client gameplay remains unverified.
 
 ## Manual testing (26.2)
 
