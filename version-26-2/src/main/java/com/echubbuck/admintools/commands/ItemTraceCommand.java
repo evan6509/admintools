@@ -23,9 +23,9 @@ public class ItemTraceCommand {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("itemtrace")
                 .requires(CommandCompat.hasAny(PermissionNodes.ITEMTRACE))
-                .then(Commands.argument("uid", StringArgumentType.word())
+                .then(Commands.argument("uid", CommandCompat.word())
                         .executes(ctx -> execute(ctx.getSource(), StringArgumentType.getString(ctx, "uid"), 1))
-                        .then(Commands.argument("page", IntegerArgumentType.integer(1, 100))
+                        .then(Commands.argument("page", CommandCompat.integer(1, 100))
                                 .executes(ctx -> execute(ctx.getSource(), StringArgumentType.getString(ctx, "uid"),
                                         IntegerArgumentType.getInteger(ctx, "page"))))));
     }

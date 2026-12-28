@@ -8,6 +8,8 @@ import net.fabricmc.fabric.api.permission.v1.PermissionContext;
 import net.fabricmc.fabric.api.permission.v1.PermissionPredicates;
 import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.arguments.IntegerArgument;
+import net.minecraft.commands.arguments.StringArgument;
 import net.minecraft.commands.arguments.item.ItemArgument;
 import net.minecraft.commands.arguments.item.ItemInput;
 import net.minecraft.commands.suggestions.SuggestionContext;
@@ -18,6 +20,22 @@ import java.util.function.Predicate;
 
 final class CommandCompat {
     private CommandCompat() {}
+
+    static ArgumentType<String> greedyString() {
+        return StringArgument.greedyString();
+    }
+
+    static ArgumentType<String> word() {
+        return StringArgument.word();
+    }
+
+    static ArgumentType<Integer> integer() {
+        return IntegerArgument.integer();
+    }
+
+    static ArgumentType<Integer> integer(int min, int max) {
+        return IntegerArgument.integer(min, max);
+    }
 
     static ArgumentType<ItemInput> item(CommandBuildContext ignored) {
         return ItemArgument.item();

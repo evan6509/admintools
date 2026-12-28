@@ -26,7 +26,7 @@ public class AdminItemCommand {
                 .then(Commands.argument("player", EntityArgument.player())
                         .then(Commands.argument("item", CommandCompat.item(context))
                                 .executes(ctx -> give(ctx, 1))
-                                .then(Commands.argument("count", IntegerArgumentType.integer(1, 99))
+                                .then(Commands.argument("count", CommandCompat.integer(1, 99))
                                         .executes(ctx -> give(ctx, IntegerArgumentType.getInteger(ctx, "count"))))));
 
         var remove = Commands.literal("remove")
@@ -34,7 +34,7 @@ public class AdminItemCommand {
                 .then(Commands.argument("player", EntityArgument.player())
                         .then(Commands.argument("item", CommandCompat.item(context))
                                 .executes(ctx -> remove(ctx, 1))
-                                .then(Commands.argument("count", IntegerArgumentType.integer(1, 99))
+                                .then(Commands.argument("count", CommandCompat.integer(1, 99))
                                         .executes(ctx -> remove(ctx, IntegerArgumentType.getInteger(ctx, "count"))))));
 
         dispatcher.register(Commands.literal("adminitem")

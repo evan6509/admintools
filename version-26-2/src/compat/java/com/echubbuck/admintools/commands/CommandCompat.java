@@ -3,6 +3,8 @@ package com.echubbuck.admintools.commands;
 import com.echubbuck.admintools.AdminToolsMod;
 import com.echubbuck.admintools.common.PermissionNodes;
 import com.mojang.brigadier.arguments.ArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.commands.CommandSourceStack;
@@ -14,6 +16,22 @@ import java.util.function.Predicate;
 
 final class CommandCompat {
     private CommandCompat() {}
+
+    static ArgumentType<String> greedyString() {
+        return StringArgumentType.greedyString();
+    }
+
+    static ArgumentType<String> word() {
+        return StringArgumentType.word();
+    }
+
+    static ArgumentType<Integer> integer() {
+        return IntegerArgumentType.integer();
+    }
+
+    static ArgumentType<Integer> integer(int min, int max) {
+        return IntegerArgumentType.integer(min, max);
+    }
 
     static ArgumentType<ItemInput> item(CommandBuildContext context) {
         return ItemArgument.item(context);

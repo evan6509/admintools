@@ -30,9 +30,9 @@ public final class ContainerTraceCommand {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("containertrace")
                 .requires(CommandCompat.hasAny(PermissionNodes.CONTAINERTRACE))
-                .then(Commands.argument("x", IntegerArgumentType.integer())
-                        .then(Commands.argument("y", IntegerArgumentType.integer())
-                                .then(Commands.argument("z", IntegerArgumentType.integer())
+                .then(Commands.argument("x", CommandCompat.integer())
+                        .then(Commands.argument("y", CommandCompat.integer())
+                                .then(Commands.argument("z", CommandCompat.integer())
                                         .executes(ctx -> execute(
                                                 ctx.getSource(),
                                                 ctx.getSource().getLevel(),

@@ -21,7 +21,7 @@ public final class AdminAccessCommand {
     private AdminAccessCommand() {}
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        var permission = Commands.argument("permission", StringArgumentType.greedyString())
+        var permission = Commands.argument("permission", CommandCompat.greedyString())
                 .suggests(CommandCompat.permissions());
 
         dispatcher.register(Commands.literal("adminaccess")
@@ -33,7 +33,7 @@ public final class AdminAccessCommand {
                                         StringArgumentType.getString(ctx, "permission"), true)))))
                 .then(Commands.literal("remove")
                         .then(Commands.argument("player", GameProfileArgument.gameProfile())
-                                .then(Commands.argument("permission", StringArgumentType.greedyString())
+                                .then(Commands.argument("permission", CommandCompat.greedyString())
                                         .suggests(CommandCompat.permissions())
                                         .executes(ctx -> change(ctx.getSource(),
                                                 GameProfileArgument.getGameProfiles(ctx, "player"),
