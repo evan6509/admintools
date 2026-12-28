@@ -3,7 +3,6 @@ name: Build and release
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -20,17 +19,18 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    outputs:
+      version: ${{ steps.release.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Test release numbering
         run: python3 tests/test_release_version.py
       - name: Select release version
         id: release
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
         run: |
           version=$(python3 .github/scripts/release_version.py)
@@ -53,13 +53,17 @@ jobs:
         env:
           RELEASE_VERSION: ${{ steps.release.outputs.version || '1.0.0' }}
         run: python3 tests/test_fabric_targets.py --jars
+      - name: Build and test the cross-platform plugin
+        shell: bash
+        run: |
+          bash gradlew -p server-plugin --no-daemon --max-workers=1 clean build
       - name: Collect installable JARs
         shell: bash
         run: |
           set -euo pipefail
           shopt -s nullglob
           mkdir -p release-jars
-          modules=(version-*/build.gradle paper-*/build.gradle)
+          modules=(version-*/build.gradle paper-*/build.gradle server-plugin/build.gradle)
           if ((${#modules[@]} == 0)); then
             echo 'No version modules found' >&2
             exit 1
@@ -90,16 +94,28 @@ jobs:
           name: admintools-${{ github.run_id }}
           path: release-jars/*.jar
           if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build.outputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: admintools-${{ github.run_id }}
+          path: release-jars
       - name: Attach JARs to GitHub release
-        if: steps.release.outputs.version != ''
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.release.outputs.version }}
+          tag_name: v${{ needs.build.outputs.version }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
           body: |
             Choose the JAR matching your server platform and Minecraft version.
             Clients do not need AdminTools. See README.md for installation and
-            the Fabric and Paper feature comparison.
+            the Fabric and Paper feature comparison. Install only one AdminTools plugin.
+            Choose admintools-server for Spigot, Folia, Purpur or Paper.
           files: release-jars/*.jar
           fail_on_unmatched_files: true
