@@ -10,6 +10,7 @@
         "ItemStackMatchingMixin",
         "ItemStackSplitMixin",
         "QuickCraftMixin",
+        "ResultSlotMixin",
         "PlayerItemMixin",
         "ItemEntityMixin",
         "BlockItemPlaceMixin",

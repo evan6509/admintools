@@ -24,6 +24,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.AbstractCraftingMenu;
+import net.minecraft.world.inventory.ContainerLevelAccess;
 import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
@@ -415,8 +416,12 @@ public class AdminToolsGameTests {
         // Updating the inventory recipe preview needs the GameTest player's embedded connection.
         ServerPlayer player = helper.makeMockServerPlayerInLevel();
         try {
-            checkGridDrag(helper, player, player.inventoryMenu);
-            checkGridDrag(helper, player, new CraftingMenu(1, player.getInventory()));
+            var table = new CraftingMenu(1, player.getInventory(),
+                    ContainerLevelAccess.create(helper.getLevel(), player.blockPosition()));
+            for (var menu : List.of(player.inventoryMenu, table)) {
+                checkGridDrag(helper, player, menu, false);
+                checkGridDrag(helper, player, menu, true);
+            }
         } finally {
             player.containerMenu = player.inventoryMenu;
             AdminToolsMod.getItemMovementTracker().forgetPlayer(player.getUUID());
@@ -425,25 +430,50 @@ public class AdminToolsGameTests {
         helper.succeed();
     }
 
-    private static void checkGridDrag(GameTestHelper helper, ServerPlayer player, AbstractCraftingMenu menu) {
+    private static void checkGridDrag(GameTestHelper helper, ServerPlayer player, AbstractCraftingMenu menu,
+                                      boolean onePerSlot) {
         player.containerMenu = menu;
         var tracker = AdminToolsMod.getItemMovementTracker();
         int storage = menu.findSlot(player.getInventory(), 9).orElseThrow();
-        menu.getSlot(storage).set(dragStack(8));
-        UUID parent = ItemUidComponent.get(menu.getSlot(storage).getItem());
+        int crafts = onePerSlot ? 1 : 2;
+        menu.getSlot(storage).set(new ItemStack(Items.OAK_PLANKS, onePerSlot ? 3 : 4));
         tracker.baselinePlayer(player);
+        UUID parent = ItemUidComponent.get(menu.getSlot(storage).getItem());
         menu.clicked(storage, 0, ContainerInput.PICKUP, player);
-        drag(menu, player, 0, 1, 2);
-        menu.getResultSlot().set(new ItemStack(Items.DIAMOND));
+        int lower = 1 + menu.getGridWidth();
+        drag(menu, player, onePerSlot ? 1 : 0, 1, lower);
+        if (onePerSlot) {
+            helper.assertTrue(menu.getCarried().getCount() == 1 && parent.equals(ItemUidComponent.get(menu.getCarried())),
+                    "remaining plank lost its identity");
+            menu.clicked(storage, 0, ContainerInput.PICKUP, player);
+        }
         tracker.scanPlayers(List.of(player));
-        UUID first = checkDragStack(helper, menu.getSlot(1).getItem(), 4);
-        UUID second = checkDragStack(helper, menu.getSlot(2).getItem(), 4);
-        helper.assertTrue(menu.getCarried().isEmpty() && !first.equals(second)
-                && (parent.equals(first) || parent.equals(second)), "crafting inputs lost drag identities");
-        helper.assertTrue(AdminToolsMod.getItemLedger().eventsByUid(parent.toString()).stream()
-                .noneMatch(e -> e.action() == ItemAction.DROP || e.action() == ItemAction.CONTAINER_DEPOSIT),
-                "crafting input was reported as leaving the player");
-        helper.assertTrue(ItemUidComponent.get(menu.getResultSlot().getItem()) == null, "tracked recipe preview");
+        UUID first = ItemUidComponent.get(menu.getSlot(1).getItem());
+        UUID second = ItemUidComponent.get(menu.getSlot(lower).getItem());
+        boolean parentInGrid = parent.equals(first) || parent.equals(second);
+        helper.assertTrue(menu.getCarried().isEmpty() && first != null && second != null && !first.equals(second)
+                && parentInGrid != onePerSlot, "crafting inputs lost drag identities");
+        ItemStack preview = menu.getResultSlot().getItem();
+        helper.assertTrue(preview.is(Items.STICK) && preview.getCount() == 4 && ItemUidComponent.get(preview) == null,
+                "missing or tracked recipe preview");
+
+        var ledger = AdminToolsMod.getItemLedger();
+        for (int craft = 1; craft <= crafts; craft++) {
+            menu.clicked(0, 0, ContainerInput.PICKUP, player);
+            tracker.scanPlayers(List.of(player));
+            helper.assertTrue(menu.getCarried().is(Items.STICK) && menu.getCarried().getCount() == 4 * craft,
+                    "incorrect crafted quantity");
+            for (UUID uid : List.of(first, second)) {
+                helper.assertTrue(ledger.eventsByUid(uid.toString()).stream()
+                        .noneMatch(e -> e.action() == ItemAction.DROP || e.action() == ItemAction.CONTAINER_DEPOSIT),
+                        "crafting input was reported as leaving the player");
+                var entry = ledger.entry(uid.toString());
+                String expectedStatus = craft == crafts ? "CONSUMED" : "ACTIVE";
+                helper.assertTrue(entry.count == crafts - craft && expectedStatus.equals(entry.status),
+                        "incorrect crafting ingredient count or status");
+            }
+        }
+        menu.clicked(menu.findSlot(player.getInventory(), 10).orElseThrow(), 0, ContainerInput.PICKUP, player);
     }
 
     @GameTest

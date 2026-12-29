@@ -70,8 +70,8 @@ public class ItemMovementTracker {
         adminMoves.put(uid, tickCounter);
     }
 
-    /** Only the quantity already accounted for by a drag split or merge leaves this UID. */
-    void noteDragAllocation(UUID player, UUID parent, int count) {
+    /** Subtract only the known split, merge or crafting quantity from the next movement diff. */
+    void noteAccountedLoss(UUID player, UUID parent, int count) {
         var previous = prevCounts.get(player);
         if (previous != null) {
             previous.computeIfPresent(parent.toString(), (uid, old) -> old > count ? old - count : null);

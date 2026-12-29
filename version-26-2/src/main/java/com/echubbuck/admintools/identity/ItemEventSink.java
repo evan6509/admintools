@@ -86,7 +86,7 @@ public class ItemEventSink {
         }
 
         if (remaining > 0) ledger.updateCount(parent.toString(), remaining);
-        if (movementTracker != null) movementTracker.noteDragAllocation(player.getUUID(), parent, moved);
+        if (movementTracker != null) movementTracker.noteAccountedLoss(player.getUUID(), parent, moved);
         if (before.isEmpty()) {
             // Single-slot pickup already calls ItemStack.split. Only re-identify copied children.
             UUID placed = ItemUidComponent.get(placement);
@@ -105,6 +105,20 @@ public class ItemEventSink {
         }
         ledger.recordEvent(ItemMovementEvent.of(parent.toString(), ItemAction.MERGE, ItemIdentityManager.itemId(placement),
                 moved, player.getScoreboardName(), parent.toString(), destination.toString(), "unattributed"));
+    }
+
+    public void onIngredientConsumed(Player player, UUID source, ItemStack removed, int remaining) {
+        var ledger = identityManager.ledger();
+        if (movementTracker != null) movementTracker.noteAccountedLoss(player.getUUID(), source, removed.getCount());
+        ledger.updateCount(source.toString(), remaining);
+        // A partial removal produces a split child. Only the removed stack is consumed.
+        UUID consumed = ItemUidComponent.get(removed);
+        if (consumed == null || (source.equals(consumed) && remaining > 0)) return;
+        ledger.updateCount(consumed.toString(), 0);
+        ledger.setStatus(consumed.toString(), "CONSUMED");
+        ledger.recordEvent(ItemMovementEvent.of(consumed.toString(), ItemAction.CONSUMED,
+                ItemIdentityManager.itemId(removed), removed.getCount(), player.getScoreboardName(),
+                source.toString(), "crafting", "crafting"));
     }
 
     /** Wraps the actual insertion, before vanilla restores the count of fully picked-up entities. */
