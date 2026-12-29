@@ -421,6 +421,7 @@ public class AdminToolsGameTests {
             for (var menu : List.of(player.inventoryMenu, table)) {
                 checkGridDrag(helper, player, menu, false);
                 checkGridDrag(helper, player, menu, true);
+                checkShiftCraftRetainsIdentity(helper, player, menu);
             }
         } finally {
             player.containerMenu = player.inventoryMenu;
@@ -428,6 +429,27 @@ public class AdminToolsGameTests {
             player.level().getServer().getPlayerList().remove(player);
         }
         helper.succeed();
+    }
+
+    private static void checkShiftCraftRetainsIdentity(GameTestHelper helper, ServerPlayer player, AbstractCraftingMenu menu) {
+        ItemStack boots = new ItemStack(Items.LEATHER_BOOTS);
+        UUID uid = AdminToolsMod.getItemIdentityManager().ensureIdentity(
+                boots, "TEST", player.getUUID(), player.getScoreboardName());
+        menu.getSlot(1).set(boots);
+        menu.getSlot(2).set(new ItemStack(Items.DYE.red()));
+        var tracker = AdminToolsMod.getItemMovementTracker();
+        tracker.baselinePlayer(player);
+        UUID dye = ItemUidComponent.get(menu.getSlot(2).getItem());
+        helper.assertTrue(uid.equals(ItemUidComponent.get(menu.getResultSlot().getItem())), "recipe lost the boots UID");
+        menu.clicked(0, 0, ContainerInput.QUICK_MOVE, player);
+        tracker.scanPlayers(List.of(player));
+        helper.assertTrue(menu.slots.stream().anyMatch(slot -> slot.container == player.getInventory()
+                && slot.getItem().has(DataComponents.DYED_COLOR) && uid.equals(ItemUidComponent.get(slot.getItem()))),
+                "dyed boots missing from inventory");
+        var entry = AdminToolsMod.getItemLedger().entry(uid.toString());
+        helper.assertTrue(entry.count == 1 && "ACTIVE".equals(entry.status), "shift-crafted boots marked consumed");
+        helper.assertTrue("CONSUMED".equals(AdminToolsMod.getItemLedger().entry(dye.toString()).status),
+                "shift-craft did not consume dye");
     }
 
     private static void checkGridDrag(GameTestHelper helper, ServerPlayer player, AbstractCraftingMenu menu,
