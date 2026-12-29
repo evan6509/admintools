@@ -23,6 +23,8 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.AbstractCraftingMenu;
+import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -409,6 +411,42 @@ public class AdminToolsGameTests {
     }
 
     @GameTest
+    public void quickcraftIntoCraftingInputsKeepsItemsInTheScan(GameTestHelper helper) {
+        // Updating the inventory recipe preview needs the GameTest player's embedded connection.
+        ServerPlayer player = helper.makeMockServerPlayerInLevel();
+        try {
+            checkGridDrag(helper, player, player.inventoryMenu);
+            checkGridDrag(helper, player, new CraftingMenu(1, player.getInventory()));
+        } finally {
+            player.containerMenu = player.inventoryMenu;
+            AdminToolsMod.getItemMovementTracker().forgetPlayer(player.getUUID());
+            player.level().getServer().getPlayerList().remove(player);
+        }
+        helper.succeed();
+    }
+
+    private static void checkGridDrag(GameTestHelper helper, ServerPlayer player, AbstractCraftingMenu menu) {
+        player.containerMenu = menu;
+        var tracker = AdminToolsMod.getItemMovementTracker();
+        int storage = menu.findSlot(player.getInventory(), 9).orElseThrow();
+        menu.getSlot(storage).set(dragStack(8));
+        UUID parent = ItemUidComponent.get(menu.getSlot(storage).getItem());
+        tracker.baselinePlayer(player);
+        menu.clicked(storage, 0, ContainerInput.PICKUP, player);
+        drag(menu, player, 0, 1, 2);
+        menu.getResultSlot().set(new ItemStack(Items.DIAMOND));
+        tracker.scanPlayers(List.of(player));
+        UUID first = checkDragStack(helper, menu.getSlot(1).getItem(), 4);
+        UUID second = checkDragStack(helper, menu.getSlot(2).getItem(), 4);
+        helper.assertTrue(menu.getCarried().isEmpty() && !first.equals(second)
+                && (parent.equals(first) || parent.equals(second)), "crafting inputs lost drag identities");
+        helper.assertTrue(AdminToolsMod.getItemLedger().eventsByUid(parent.toString()).stream()
+                .noneMatch(e -> e.action() == ItemAction.DROP || e.action() == ItemAction.CONTAINER_DEPOSIT),
+                "crafting input was reported as leaving the player");
+        helper.assertTrue(ItemUidComponent.get(menu.getResultSlot().getItem()) == null, "tracked recipe preview");
+    }
+
+    @GameTest
     public void quickcraftAcrossTicksAccountsForOnlyThePlacedItems(GameTestHelper helper) {
         ServerPlayer player = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
         var menu = player.inventoryMenu;
@@ -457,9 +495,13 @@ public class AdminToolsGameTests {
         UUID top = checkDragChild(helper, target.getInventory().getItem(4), 3, parent);
         UUID bottom = checkDragChild(helper, admin.getInventory().getItem(9), 3, parent);
         helper.assertTrue(!top.equals(bottom), "target and viewer share an identity");
-        helper.assertTrue(AdminToolsMod.getItemLedger().eventsByUid(top.toString()).stream().anyMatch(
-                e -> e.action() == ItemAction.ADMIN_MOVE && e.count() == 3 && admin.getScoreboardName().equals(e.actor())),
-                "missing admin attribution for the new target stack");
+        var ledger = AdminToolsMod.getItemLedger();
+        helper.assertTrue(ledger.eventsByUid(top.toString()).stream().anyMatch(
+                e -> e.action() == ItemAction.ADMIN_MOVE && e.count() == 3 && admin.getScoreboardName().equals(e.actor())
+                        && e.location().endsWith("cursor -> target-slot:4")), "missing drag split attribution");
+        helper.assertTrue(ledger.eventsByUid(ItemUidComponent.get(almostFull).toString()).stream().anyMatch(
+                e -> e.action() == ItemAction.ADMIN_MOVE && e.count() == 1
+                        && e.location().endsWith("cursor -> target-slot:2")), "missing drag merge attribution");
         helper.succeed();
     }
 

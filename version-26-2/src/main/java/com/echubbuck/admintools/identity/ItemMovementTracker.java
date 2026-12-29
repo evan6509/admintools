@@ -5,6 +5,7 @@ import com.echubbuck.admintools.common.ItemAction;
 import com.echubbuck.admintools.common.ItemMovementEvent;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.inventory.AbstractCraftingMenu;
 import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
@@ -347,6 +348,13 @@ public class ItemMovementTracker {
         // Picking a stack up onto the cursor may span several scans before the drag ends.
         ItemStack cursor = player.containerMenu.getCarried();
         if (!cursor.isEmpty()) out.add(cursor);
+        // The player's crafting inputs are still held items. The result is only a preview.
+        if (player.containerMenu instanceof AbstractCraftingMenu crafting) {
+            for (var slot : crafting.getInputGridSlots()) {
+                ItemStack input = slot.getItem();
+                if (!input.isEmpty()) out.add(input);
+            }
+        }
         var ender = player.getEnderChestInventory();
         for (int i = 0; i < ender.getContainerSize(); i++) {
             ItemStack s = ender.getItem(i);

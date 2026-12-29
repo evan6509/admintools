@@ -79,7 +79,7 @@ public class InvSeeScreenHandler extends ChestMenu {
         super.clicked(slotId, button, input, player);
         Snapshot targetAfter = snapshot(target.getInventory(), target.getScoreboardName(), "target-slot", null);
         Snapshot adminAfter = snapshot(admin.getInventory(), admin.getScoreboardName(), "admin-slot", getCarried());
-        auditChanges(targetBefore, targetAfter, adminBefore, adminAfter);
+        auditChanges(targetBefore, targetAfter, adminBefore, adminAfter, input);
     }
 
     @Override
@@ -108,14 +108,23 @@ public class InvSeeScreenHandler extends ChestMenu {
     }
 
     private void auditChanges(Snapshot targetBefore, Snapshot targetAfter,
-                              Snapshot adminBefore, Snapshot adminAfter) {
+                              Snapshot adminBefore, Snapshot adminAfter, ContainerInput input) {
         Map<String, Change> targetChanges = changes(targetBefore, targetAfter);
         Map<String, Change> adminChanges = changes(adminBefore, adminAfter);
         Set<String> handledTarget = new HashSet<>();
         Set<String> handledAdmin = new HashSet<>();
 
-        // First correlate moves that preserve their UID.
+        // A drag can split one cursor loss across multiple destination gains.
+        Change dragSource = input == ContainerInput.QUICK_CRAFT ? adminChanges.values().stream()
+                .filter(change -> change.delta < 0 && "cursor".equals(change.beforeLocation))
+                .findFirst().orElse(null) : null;
         for (Map.Entry<String, Change> entry : targetChanges.entrySet()) {
+            Change change = entry.getValue();
+            if (dragSource != null && change.delta > 0 && dragSource.itemId.equals(change.itemId)) {
+                recordMove(entry.getKey(), change.itemId, change.delta, false, dragSource, change);
+                handledTarget.add(entry.getKey());
+                continue;
+            }
             Change other = adminChanges.get(entry.getKey());
             if (other != null && entry.getValue().delta == -other.delta) {
                 boolean targetToAdmin = entry.getValue().delta < 0;
