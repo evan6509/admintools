@@ -63,6 +63,50 @@ public class ItemEventSink {
                 eventActor, name, "undelivered", "undelivered"));
     }
 
+    /** Vanilla has already capped this placement and subtracted its actual gain from remaining. */
+    public void onDragPlacement(Player player, ItemStack source, ItemStack before, ItemStack placement, int remaining) {
+        int moved = placement.getCount() - before.getCount();
+        if (moved <= 0) {
+            // Even a full slot can receive an unchanged-count copy of the cursor.
+            UUID existing = ItemUidComponent.get(before);
+            if (existing == null) ItemUidComponent.remove(placement);
+            else ItemUidComponent.set(placement, existing);
+            return;
+        }
+
+        UUID parent = identityManager.ensureIdentity(source, "OBSERVE", player.getUUID(), player.getScoreboardName());
+        var ledger = identityManager.ledger();
+        // Only the placement consuming the last carried item inherits the parent.
+        // Creative fill can take vanilla's remaining count below zero.
+        boolean consumesParent = remaining <= 0 && remaining + moved > 0;
+        if (before.isEmpty() && consumesParent) {
+            ItemUidComponent.set(placement, parent);
+            ledger.updateCount(parent.toString(), placement.getCount());
+            return;
+        }
+
+        if (remaining > 0) ledger.updateCount(parent.toString(), remaining);
+        if (movementTracker != null) movementTracker.noteDragAllocation(player.getUUID(), parent, moved);
+        if (before.isEmpty()) {
+            // Single-slot pickup already calls ItemStack.split. Only re-identify copied children.
+            UUID placed = ItemUidComponent.get(placement);
+            if (placed == null || parent.equals(placed)) identityManager.identifySplit(parent, placement);
+            return;
+        }
+
+        UUID destination = identityManager.ensureIdentity(before, "OBSERVE", null, null);
+        ItemUidComponent.set(placement, destination);
+        ledger.updateCount(destination.toString(), placement.getCount());
+        if (destination.equals(parent)) return;
+        ledger.addParent(destination.toString(), parent.toString());
+        if (consumesParent) {
+            ledger.updateCount(parent.toString(), 0);
+            ledger.setStatus(parent.toString(), "MERGED");
+        }
+        ledger.recordEvent(ItemMovementEvent.of(parent.toString(), ItemAction.MERGE, ItemIdentityManager.itemId(placement),
+                moved, player.getScoreboardName(), parent.toString(), destination.toString(), "unattributed"));
+    }
+
     /** Wraps the actual insertion, before vanilla restores the count of fully picked-up entities. */
     public boolean addPickedUpStack(Player player, ItemStack groundStack) {
         var inventory = player.getInventory();

@@ -69,6 +69,14 @@ public class ItemMovementTracker {
         adminMoves.put(uid, tickCounter);
     }
 
+    /** Only the quantity already accounted for by a drag split or merge leaves this UID. */
+    void noteDragAllocation(UUID player, UUID parent, int count) {
+        var previous = prevCounts.get(player);
+        if (previous != null) {
+            previous.computeIfPresent(parent.toString(), (uid, old) -> old > count ? old - count : null);
+        }
+    }
+
     // --- Lifecycle ---
 
     /** Seeds the snapshot for a newly-joined player without emitting movement events. */
@@ -92,7 +100,7 @@ public class ItemMovementTracker {
      */
     public void onServerTick(MinecraftServer server) {
         tickCounter++;
-        scanAll(server);
+        scanPlayers(server.getPlayerList().getPlayers());
         if (tickCounter % 100 == 0) { // every ~5 seconds
             duplicateDetector.scanPlayers(server.getPlayerList().getPlayers());
         }
@@ -131,9 +139,9 @@ public class ItemMovementTracker {
         }
     }
 
-    private void scanAll(MinecraftServer server) {
+    public void scanPlayers(List<ServerPlayer> players) {
         List<PlayerDelta> deltas = new ArrayList<>();
-        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+        for (ServerPlayer player : players) {
             deltas.add(scanPlayer(player));
         }
         correlateTransfers(deltas);
@@ -164,8 +172,8 @@ public class ItemMovementTracker {
 
         Map<String, Integer> currentCounts = new HashMap<>();
 
-        // Pass 1: ensure identities. Real splits are identified at ItemStack.split;
-        // repeated UIDs here are therefore preserved for duplicate detection.
+        // Splits and drag placements are identified at their source. Preserve any
+        // repeated UIDs here for duplicate detection.
         for (ItemStack s : stacks) {
             UUID uid = identityManager.ensureIdentity(s, "UNKNOWN", puuid, name);
             String u = uid.toString();
@@ -336,6 +344,9 @@ public class ItemMovementTracker {
             ItemStack s = inv.getItem(i);
             if (!s.isEmpty()) out.add(s);
         }
+        // Picking a stack up onto the cursor may span several scans before the drag ends.
+        ItemStack cursor = player.containerMenu.getCarried();
+        if (!cursor.isEmpty()) out.add(cursor);
         var ender = player.getEnderChestInventory();
         for (int i = 0; i < ender.getContainerSize(); i++) {
             ItemStack s = ender.getItem(i);
