@@ -46,6 +46,10 @@ can connect and normal stacking, splitting, and merging are unaffected.
 
 - Splits record `SPLIT` lineage, merges record `MERGE` (absorbed parent), and
   player-to-player moves are correlated as `TRANSFER`.
+- During an inventory drag, the cursor keeps its identity while items remain.
+  Each partial placement into an empty slot gets a new identity linked to that
+  cursor. Occupied slots keep their own identities. If the last placement
+  empties the cursor into an empty slot, that slot inherits the cursor identity.
 - `ItemDuplicateDetector` flags the same uid in two or more independent
   locations (player inventories / ender chests). Detection is alert-only —
   nothing is auto-removed. Creative-mode players are excluded unless

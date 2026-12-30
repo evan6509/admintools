@@ -5,6 +5,7 @@ import com.echubbuck.admintools.common.ItemAction;
 import com.echubbuck.admintools.common.ItemMovementEvent;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.inventory.AbstractCraftingMenu;
 import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
@@ -69,6 +70,14 @@ public class ItemMovementTracker {
         adminMoves.put(uid, tickCounter);
     }
 
+    /** Subtract only the known split, merge or crafting quantity from the next movement diff. */
+    void noteAccountedLoss(UUID player, UUID parent, int count) {
+        var previous = prevCounts.get(player);
+        if (previous != null) {
+            previous.computeIfPresent(parent.toString(), (uid, old) -> old > count ? old - count : null);
+        }
+    }
+
     // --- Lifecycle ---
 
     /** Seeds the snapshot for a newly-joined player without emitting movement events. */
@@ -92,7 +101,7 @@ public class ItemMovementTracker {
      */
     public void onServerTick(MinecraftServer server) {
         tickCounter++;
-        scanAll(server);
+        scanPlayers(server.getPlayerList().getPlayers());
         if (tickCounter % 100 == 0) { // every ~5 seconds
             duplicateDetector.scanPlayers(server.getPlayerList().getPlayers());
         }
@@ -131,9 +140,9 @@ public class ItemMovementTracker {
         }
     }
 
-    private void scanAll(MinecraftServer server) {
+    public void scanPlayers(List<ServerPlayer> players) {
         List<PlayerDelta> deltas = new ArrayList<>();
-        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+        for (ServerPlayer player : players) {
             deltas.add(scanPlayer(player));
         }
         correlateTransfers(deltas);
@@ -164,8 +173,8 @@ public class ItemMovementTracker {
 
         Map<String, Integer> currentCounts = new HashMap<>();
 
-        // Pass 1: ensure identities. Real splits are identified at ItemStack.split;
-        // repeated UIDs here are therefore preserved for duplicate detection.
+        // Splits and drag placements are identified at their source. Preserve any
+        // repeated UIDs here for duplicate detection.
         for (ItemStack s : stacks) {
             UUID uid = identityManager.ensureIdentity(s, "UNKNOWN", puuid, name);
             String u = uid.toString();
@@ -335,6 +344,16 @@ public class ItemMovementTracker {
         for (int i = 0; i < inv.getContainerSize(); i++) {
             ItemStack s = inv.getItem(i);
             if (!s.isEmpty()) out.add(s);
+        }
+        // Picking a stack up onto the cursor may span several scans before the drag ends.
+        ItemStack cursor = player.containerMenu.getCarried();
+        if (!cursor.isEmpty()) out.add(cursor);
+        // The player's crafting inputs are still held items. The result is only a preview.
+        if (player.containerMenu instanceof AbstractCraftingMenu crafting) {
+            for (var slot : crafting.getInputGridSlots()) {
+                ItemStack input = slot.getItem();
+                if (!input.isEmpty()) out.add(input);
+            }
         }
         var ender = player.getEnderChestInventory();
         for (int i = 0; i < ender.getContainerSize(); i++) {

@@ -149,21 +149,24 @@ public final class InventoryViewer implements Listener {
                 return;
             }
             int delta = after.getAmount() - (before == null ? 0 : before.getAmount());
-            if (delta <= 0) return;
+            if (delta < 0) return;
+            // Vanilla can include a matching, already-full slot in a drag proposal.
+            if (delta == 0) continue;
             placed += delta;
             writes.add(new SlotEdit(inventory, slot, before, after));
         }
-        if (placed != oldCursor.getAmount() - (newCursor == null ? 0 : newCursor.getAmount())) return;
+        if (writes.isEmpty() || placed != oldCursor.getAmount() - (newCursor == null ? 0 : newCursor.getAmount())) return;
         int placedCount = placed;
         // Paper installs the new cursor before firing this event, then restores the old
         // cursor after DENY. Commit only after that restoration, against unchanged live state.
         Bukkit.getScheduler().runTask(plugin, () -> {
-            if (sessions.get(admin.getUniqueId()) != session || !admin.isOnline()
+            if (sessions.get(admin.getUniqueId()) != session || !valid(admin)
                     || !session.inventory().equals(admin.getOpenInventory().getTopInventory())
                     || !valid(target) || Bukkit.getPlayer(session.target()) != target
                     || !Objects.equals(oldCursor, cloneOrNull(admin.getItemOnCursor()))) return;
             for (SlotEdit write : writes) {
-                if (!Objects.equals(write.before(), cloneOrNull(write.inventory().getItem(write.slot())))) {
+                if (!Objects.equals(write.before(), cloneOrNull(write.inventory().getItem(write.slot())))
+                        || write.after().getAmount() > write.inventory().getMaxStackSize()) {
                     refreshViews();
                     return;
                 }

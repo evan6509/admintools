@@ -22,6 +22,10 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.AbstractCraftingMenu;
+import net.minecraft.world.inventory.ContainerLevelAccess;
+import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -33,6 +37,8 @@ import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.ChestType;
 
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -354,18 +360,276 @@ public class AdminToolsGameTests {
                 return;
             }
         }
-        menu.setCarried(new ItemStack(Items.EMERALD, 4));
-        menu.clicked(-999, 0, ContainerInput.QUICK_CRAFT, admin);
-        menu.clicked(5, 1, ContainerInput.QUICK_CRAFT, admin);
-        menu.clicked(-999, 2, ContainerInput.QUICK_CRAFT, admin);
-        if (target.getInventory().getItem(0).is(Items.GOLD_INGOT)
-                && target.getInventory().getItem(0).getCount() == 1
-                && target.getInventory().getItem(5).is(Items.EMERALD)
-                && target.getInventory().getItem(5).getCount() == 4 && menu.getCarried().isEmpty()) {
-            helper.succeed();
-        } else {
-            helper.fail("single-slot quickcraft changed the wrong slot or lost items");
+        ItemStack cursor = dragStack(4);
+        UUID parent = ItemUidComponent.get(cursor);
+        menu.setCarried(cursor);
+        drag(menu, admin, 0, 5);
+        ItemStack placed = target.getInventory().getItem(5);
+        helper.assertTrue(target.getInventory().getItem(0).is(Items.GOLD_INGOT)
+                && target.getInventory().getItem(0).getCount() == 1, "wrong slot changed");
+        checkDragStack(helper, placed, 4);
+        helper.assertTrue(menu.getCarried().isEmpty() && parent.equals(ItemUidComponent.get(placed)),
+                "one-slot move should keep the original identity");
+
+        menu.clicked(5, 0, ContainerInput.PICKUP, admin);
+        drag(menu, admin, 1, 7);
+        checkDragStack(helper, menu.getCarried(), 3);
+        helper.assertTrue(parent.equals(ItemUidComponent.get(menu.getCarried())), "cursor lost parent");
+        helper.assertTrue(AdminToolsMod.getItemLedger().entry(parent.toString()).count == 3,
+                "single-slot split left the wrong cursor count in the ledger");
+        checkDragChild(helper, target.getInventory().getItem(7), 1, parent);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void quickcraftSplitsEvenlyWithoutDuplicateIdentities(GameTestHelper helper) {
+        ServerPlayer player = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        var menu = player.inventoryMenu;
+        menu.getSlot(12).set(dragStack(9));
+        var tracker = AdminToolsMod.getItemMovementTracker();
+        tracker.baselinePlayer(player);
+        menu.clicked(12, 0, ContainerInput.PICKUP, player);
+        UUID parent = ItemUidComponent.get(menu.getCarried());
+        drag(menu, player, 0, 9, 10, 11);
+        helper.assertTrue(menu.getCarried().isEmpty(), "even drag left a cursor remainder");
+        var identities = new HashSet<UUID>();
+        for (int index : List.of(9, 10, 11)) {
+            ItemStack stack = menu.getSlot(index).getItem();
+            UUID uid = checkDragStack(helper, stack, 3);
+            helper.assertTrue(identities.add(uid), "even drag duplicated an identity");
+            if (!parent.equals(uid)) checkDragChild(helper, stack, 3, parent);
         }
+        helper.assertTrue(identities.contains(parent), "fully placed cursor lost its identity");
+        helper.assertTrue(AdminToolsMod.getItemLedger().entry(parent.toString()).count == 3,
+                "ledger still counts the whole original cursor");
+        AdminToolsMod.getItemDuplicateDetector().scanPlayers(List.of(player));
+        helper.assertTrue(duplicateCount(parent.toString()) == 0, "legitimate drag triggered an alert");
+        tracker.scanPlayers(List.of(player));
+        tracker.forgetPlayer(player.getUUID());
+        helper.assertTrue(AdminToolsMod.getItemLedger().eventsByUid(parent.toString()).stream()
+                .noneMatch(e -> e.action() == ItemAction.DROP), "drag split was counted as a drop");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void quickcraftIntoCraftingInputsKeepsItemsInTheScan(GameTestHelper helper) {
+        // Updating the inventory recipe preview needs the GameTest player's embedded connection.
+        ServerPlayer player = helper.makeMockServerPlayerInLevel();
+        try {
+            var table = new CraftingMenu(1, player.getInventory(),
+                    ContainerLevelAccess.create(helper.getLevel(), player.blockPosition()));
+            for (var menu : List.of(player.inventoryMenu, table)) {
+                checkGridDrag(helper, player, menu, false);
+                checkGridDrag(helper, player, menu, true);
+                checkShiftCraftRetainsIdentity(helper, player, menu);
+            }
+        } finally {
+            player.containerMenu = player.inventoryMenu;
+            AdminToolsMod.getItemMovementTracker().forgetPlayer(player.getUUID());
+            player.level().getServer().getPlayerList().remove(player);
+        }
+        helper.succeed();
+    }
+
+    private static void checkShiftCraftRetainsIdentity(GameTestHelper helper, ServerPlayer player, AbstractCraftingMenu menu) {
+        ItemStack boots = new ItemStack(Items.LEATHER_BOOTS);
+        UUID uid = AdminToolsMod.getItemIdentityManager().ensureIdentity(
+                boots, "TEST", player.getUUID(), player.getScoreboardName());
+        menu.getSlot(1).set(boots);
+        menu.getSlot(2).set(new ItemStack(Items.DYE.red()));
+        var tracker = AdminToolsMod.getItemMovementTracker();
+        tracker.baselinePlayer(player);
+        UUID dye = ItemUidComponent.get(menu.getSlot(2).getItem());
+        helper.assertTrue(uid.equals(ItemUidComponent.get(menu.getResultSlot().getItem())), "recipe lost the boots UID");
+        menu.clicked(0, 0, ContainerInput.QUICK_MOVE, player);
+        tracker.scanPlayers(List.of(player));
+        helper.assertTrue(menu.slots.stream().anyMatch(slot -> slot.container == player.getInventory()
+                && slot.getItem().has(DataComponents.DYED_COLOR) && uid.equals(ItemUidComponent.get(slot.getItem()))),
+                "dyed boots missing from inventory");
+        var entry = AdminToolsMod.getItemLedger().entry(uid.toString());
+        helper.assertTrue(entry.count == 1 && "ACTIVE".equals(entry.status), "shift-crafted boots marked consumed");
+        helper.assertTrue("CONSUMED".equals(AdminToolsMod.getItemLedger().entry(dye.toString()).status),
+                "shift-craft did not consume dye");
+    }
+
+    private static void checkGridDrag(GameTestHelper helper, ServerPlayer player, AbstractCraftingMenu menu,
+                                      boolean onePerSlot) {
+        player.containerMenu = menu;
+        var tracker = AdminToolsMod.getItemMovementTracker();
+        int storage = menu.findSlot(player.getInventory(), 9).orElseThrow();
+        int crafts = onePerSlot ? 1 : 2;
+        menu.getSlot(storage).set(new ItemStack(Items.OAK_PLANKS, onePerSlot ? 3 : 4));
+        tracker.baselinePlayer(player);
+        UUID parent = ItemUidComponent.get(menu.getSlot(storage).getItem());
+        menu.clicked(storage, 0, ContainerInput.PICKUP, player);
+        int lower = 1 + menu.getGridWidth();
+        drag(menu, player, onePerSlot ? 1 : 0, 1, lower);
+        if (onePerSlot) {
+            helper.assertTrue(menu.getCarried().getCount() == 1 && parent.equals(ItemUidComponent.get(menu.getCarried())),
+                    "remaining plank lost its identity");
+            menu.clicked(storage, 0, ContainerInput.PICKUP, player);
+        }
+        tracker.scanPlayers(List.of(player));
+        UUID first = ItemUidComponent.get(menu.getSlot(1).getItem());
+        UUID second = ItemUidComponent.get(menu.getSlot(lower).getItem());
+        boolean parentInGrid = parent.equals(first) || parent.equals(second);
+        helper.assertTrue(menu.getCarried().isEmpty() && first != null && second != null && !first.equals(second)
+                && parentInGrid != onePerSlot, "crafting inputs lost drag identities");
+        ItemStack preview = menu.getResultSlot().getItem();
+        helper.assertTrue(preview.is(Items.STICK) && preview.getCount() == 4 && ItemUidComponent.get(preview) == null,
+                "missing or tracked recipe preview");
+
+        var ledger = AdminToolsMod.getItemLedger();
+        for (int craft = 1; craft <= crafts; craft++) {
+            menu.clicked(0, 0, ContainerInput.PICKUP, player);
+            tracker.scanPlayers(List.of(player));
+            helper.assertTrue(menu.getCarried().is(Items.STICK) && menu.getCarried().getCount() == 4 * craft,
+                    "incorrect crafted quantity");
+            for (UUID uid : List.of(first, second)) {
+                helper.assertTrue(ledger.eventsByUid(uid.toString()).stream()
+                        .noneMatch(e -> e.action() == ItemAction.DROP || e.action() == ItemAction.CONTAINER_DEPOSIT),
+                        "crafting input was reported as leaving the player");
+                var entry = ledger.entry(uid.toString());
+                String expectedStatus = craft == crafts ? "CONSUMED" : "ACTIVE";
+                helper.assertTrue(entry.count == crafts - craft && expectedStatus.equals(entry.status),
+                        "incorrect crafting ingredient count or status");
+            }
+        }
+        menu.clicked(menu.findSlot(player.getInventory(), 10).orElseThrow(), 0, ContainerInput.PICKUP, player);
+    }
+
+    @GameTest
+    public void quickcraftAcrossTicksAccountsForOnlyThePlacedItems(GameTestHelper helper) {
+        ServerPlayer player = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        var menu = player.inventoryMenu;
+        var tracker = AdminToolsMod.getItemMovementTracker();
+        menu.getSlot(12).set(dragStack(7));
+        UUID parent = ItemUidComponent.get(menu.getSlot(12).getItem());
+        tracker.baselinePlayer(player);
+        menu.clicked(12, 0, ContainerInput.PICKUP, player);
+        tracker.scanPlayers(List.of(player));
+        drag(menu, player, 1, 9);
+        tracker.scanPlayers(List.of(player));
+        drag(menu, player, 1, 10, 11);
+        menu.clicked(12, 0, ContainerInput.PICKUP, player);
+        ItemStack remainder = menu.getSlot(12).getItem();
+        helper.assertTrue(parent.equals(checkDragStack(helper, remainder, 4)), "incorrect mixed drag remainder");
+        // An independent loss in this tick should still be visible to the scanner.
+        remainder.shrink(1);
+        tracker.scanPlayers(List.of(player));
+        tracker.forgetPlayer(player.getUUID());
+        int dropped = AdminToolsMod.getItemLedger().eventsByUid(parent.toString()).stream()
+                .filter(e -> e.action() == ItemAction.DROP).mapToInt(ItemMovementEvent::count).sum();
+        helper.assertTrue(dropped == 1, "expected just the independent loss, got " + dropped);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void invseeQuickcraftRetainsCursorAndOccupiedSlotIdentities(GameTestHelper helper) {
+        ServerPlayer admin = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        ServerPlayer target = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        var menu = new InvSeeScreenHandler(1, admin.getInventory(), target, true);
+        menu.setCarried(dragStack(13));
+        UUID parent = ItemUidComponent.get(menu.getCarried());
+        ItemStack almostFull = dragStack(63);
+        ItemStack full = dragStack(64);
+        target.getInventory().setItem(2, almostFull);
+        target.getInventory().setItem(3, full);
+
+        drag(menu, admin, 0, 2, 3, 4, 36);
+        helper.assertTrue(ItemUidComponent.get(almostFull).equals(checkDragStack(helper, menu.getSlot(2).getItem(), 64)),
+                "merge replaced the destination identity");
+        helper.assertTrue(ItemUidComponent.get(full).equals(checkDragStack(helper, menu.getSlot(3).getItem(), 64)),
+                "full slot changed identity");
+        helper.assertTrue(parent.equals(checkDragStack(helper, menu.getCarried(), 6)), "remainder lost parent");
+        var remainder = AdminToolsMod.getItemLedger().entry(parent.toString());
+        helper.assertTrue(remainder.count == 6 && "ACTIVE".equals(remainder.status), "wrong remainder in ledger");
+        UUID top = checkDragChild(helper, target.getInventory().getItem(4), 3, parent);
+        UUID bottom = checkDragChild(helper, admin.getInventory().getItem(9), 3, parent);
+        helper.assertTrue(!top.equals(bottom), "target and viewer share an identity");
+        var ledger = AdminToolsMod.getItemLedger();
+        helper.assertTrue(ledger.eventsByUid(top.toString()).stream().anyMatch(
+                e -> e.action() == ItemAction.ADMIN_MOVE && e.count() == 3 && admin.getScoreboardName().equals(e.actor())
+                        && e.location().endsWith("cursor -> target-slot:4")), "missing drag split attribution");
+        helper.assertTrue(ledger.eventsByUid(ItemUidComponent.get(almostFull).toString()).stream().anyMatch(
+                e -> e.action() == ItemAction.ADMIN_MOVE && e.count() == 1
+                        && e.location().endsWith("cursor -> target-slot:2")), "missing drag merge attribution");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void quickcraftMergesOnlyThePlacedAmounts(GameTestHelper helper) {
+        ServerPlayer player = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        var menu = player.inventoryMenu;
+        var ledger = AdminToolsMod.getItemLedger();
+        menu.setCarried(dragStack(4));
+        UUID parent = ItemUidComponent.get(menu.getCarried());
+        var destinations = new HashSet<UUID>();
+        for (int slot : List.of(9, 10)) {
+            ItemStack stack = dragStack(8);
+            destinations.add(ItemUidComponent.get(stack));
+            menu.getSlot(slot).set(stack);
+        }
+        drag(menu, player, 0, 9, 10);
+        for (int slot : List.of(9, 10)) {
+            UUID uid = checkDragStack(helper, menu.getSlot(slot).getItem(), 10);
+            var entry = ledger.entry(uid.toString());
+            helper.assertTrue(destinations.remove(uid) && entry.count == 10 && entry.parents.contains(parent.toString()),
+                    "merged stack lost its identity, count or lineage");
+        }
+        var source = ledger.entry(parent.toString());
+        helper.assertTrue(menu.getCarried().isEmpty() && source.count == 0 && "MERGED".equals(source.status),
+                "absorbed cursor still active");
+        helper.assertTrue(ledger.eventsByUid(parent.toString()).stream().filter(e -> e.action() == ItemAction.MERGE)
+                .mapToInt(ItemMovementEvent::count).sum() == 4, "incorrect total merged quantity");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void quickcraftOnePerSlotKeepsIndependentChildren(GameTestHelper helper) {
+        ServerPlayer player = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        var menu = player.inventoryMenu;
+        menu.setCarried(dragStack(5));
+        UUID parent = ItemUidComponent.get(menu.getCarried());
+        drag(menu, player, 1, 9, 10);
+        helper.assertTrue(parent.equals(checkDragStack(helper, menu.getCarried(), 3)), "remainder lost parent");
+        UUID first = checkDragChild(helper, menu.getSlot(9).getItem(), 1, parent);
+        UUID second = checkDragChild(helper, menu.getSlot(10).getItem(), 1, parent);
+        helper.assertTrue(!first.equals(second), "one-per-slot drag duplicated the split child");
+        helper.succeed();
+    }
+
+    private static void drag(AbstractContainerMenu menu, Player player, int type, int... slots) {
+        menu.clicked(-999, AbstractContainerMenu.getQuickcraftMask(0, type), ContainerInput.QUICK_CRAFT, player);
+        for (int slot : slots) {
+            menu.clicked(slot, AbstractContainerMenu.getQuickcraftMask(1, type), ContainerInput.QUICK_CRAFT, player);
+        }
+        menu.clicked(-999, AbstractContainerMenu.getQuickcraftMask(2, type), ContainerInput.QUICK_CRAFT, player);
+    }
+
+    private static ItemStack dragStack(int count) {
+        ItemStack stack = new ItemStack(Items.EMERALD, count);
+        CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.putString("example:kept", "value"));
+        AdminToolsMod.getItemIdentityManager().ensureIdentity(stack, "TEST", null, null);
+        return stack;
+    }
+
+    private static UUID checkDragStack(GameTestHelper helper, ItemStack stack, int count) {
+        helper.assertTrue(stack.is(Items.EMERALD) && stack.getCount() == count, "expected " + count + " emeralds");
+        CustomData data = stack.get(DataComponents.CUSTOM_DATA);
+        helper.assertTrue(data != null && "value".equals(data.copyTag().getString("example:kept").orElse(null)),
+                "drag lost custom data");
+        UUID uid = ItemUidComponent.get(stack);
+        helper.assertTrue(uid != null, "drag lost stack identity");
+        return uid;
+    }
+
+    private static UUID checkDragChild(GameTestHelper helper, ItemStack stack, int count, UUID parent) {
+        UUID child = checkDragStack(helper, stack, count);
+        var entry = AdminToolsMod.getItemLedger().entry(child.toString());
+        helper.assertTrue(!parent.equals(child) && entry != null && "SPLIT".equals(entry.creationSource)
+                && entry.parents.contains(parent.toString()) && entry.count == count, "missing drag split lineage");
+        return child;
     }
 
     @GameTest
