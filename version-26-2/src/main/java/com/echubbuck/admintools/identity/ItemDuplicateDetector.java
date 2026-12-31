@@ -5,8 +5,7 @@ import com.echubbuck.admintools.common.ItemMovementEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.permissions.Permissions;
+import com.echubbuck.admintools.common.PermissionManager;
 import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
@@ -43,6 +42,12 @@ public class ItemDuplicateDetector {
             String name = player.getScoreboardName();
             collect(player.getInventory(), uidLocations, uidItem, name + " inventory");
             collect(player.getEnderChestInventory(), uidLocations, uidItem, name + " ender chest");
+            ItemStack cursor = player.containerMenu.getCarried();
+            UUID uid = identityManager.getIdentity(cursor);
+            if (uid != null) {
+                uidLocations.computeIfAbsent(uid.toString(), ignored -> new ArrayList<>()).add(name + " cursor");
+                uidItem.putIfAbsent(uid.toString(), ItemIdentityManager.itemId(cursor));
+            }
         }
 
         Set<String> duplicatedThisScan = new HashSet<>();
@@ -78,9 +83,13 @@ public class ItemDuplicateDetector {
         }
     }
 
+    public static boolean shouldNotify(Player player) {
+        return player.permissions().hasPermission(PermissionManager.OWNER);
+    }
+
     private void notifyAdmins(java.util.List<? extends Player> players, String message) {
         for (Player player : players) {
-            if (player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER)) {
+            if (shouldNotify(player)) {
                 player.sendSystemMessage(Component.literal(message));
             }
         }

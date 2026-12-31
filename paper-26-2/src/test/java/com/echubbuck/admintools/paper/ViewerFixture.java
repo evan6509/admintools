@@ -8,7 +8,6 @@ import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.InventoryView;
-import org.bukkit.plugin.Plugin;
 import org.bukkit.scheduler.BukkitScheduler;
 import org.bukkit.scheduler.BukkitTask;
 import org.mockito.MockedStatic;
@@ -25,7 +24,8 @@ import static org.mockito.Mockito.*;
 
 final class ViewerFixture implements AutoCloseable {
     final MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class);
-    final Plugin plugin = mock(Plugin.class);
+    final PaperAdminToolsPlugin plugin = mock(PaperAdminToolsPlugin.class);
+    final PaperPermissionManager permissions = mock(PaperPermissionManager.class);
     final BukkitScheduler scheduler = mock(BukkitScheduler.class);
     final BukkitTask task = mock(BukkitTask.class);
     final List<Runnable> queued = new ArrayList<>();
@@ -47,6 +47,12 @@ final class ViewerFixture implements AutoCloseable {
         when(scheduler.runTaskTimer(eq(plugin), any(Runnable.class), anyLong(), anyLong())).thenAnswer(call -> {
             timers.add(call.getArgument(1)); return task;
         });
+        var config = mock(com.echubbuck.admintools.common.ConfigManager.class);
+        when(config.getBoolean(anyString(), anyBoolean())).thenReturn(true);
+        when(plugin.config()).thenReturn(config);
+        when(plugin.permissions()).thenReturn(permissions);
+        when(plugin.getLogger()).thenReturn(java.util.logging.Logger.getAnonymousLogger());
+        when(permissions.canUse(any(), anyString())).thenReturn(true);
         viewer = new InventoryViewer(plugin, mock(ActionLogger.class));
     }
 

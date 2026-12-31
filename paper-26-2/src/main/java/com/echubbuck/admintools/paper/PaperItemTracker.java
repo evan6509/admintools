@@ -5,6 +5,7 @@ import com.echubbuck.admintools.common.ItemIdentity;
 import com.echubbuck.admintools.common.ItemLedger;
 import com.echubbuck.admintools.common.ItemMovementEvent;
 import com.google.gson.Gson;
+import com.echubbuck.admintools.common.AuditFiles;
 import com.google.gson.GsonBuilder;
 import com.google.gson.reflect.TypeToken;
 import org.bukkit.Bukkit;
@@ -13,13 +14,16 @@ import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
-import org.bukkit.plugin.Plugin;
-import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.event.Listener;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.GameMode;
 
 import java.lang.reflect.Type;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
+import org.bukkit.plugin.Plugin;
+import org.bukkit.scheduler.BukkitTask;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -35,18 +39,26 @@ import java.util.UUID;
  * Paper-safe identity observation. Non-stackable items carry a durable PDC UID;
  * stackable items use persisted slot observations so their vanilla stacking rules remain unchanged.
  */
-public final class PaperItemTracker {
+public final class PaperItemTracker implements Listener {
     private static final Path STATE_PATH = Path.of("config", "admintools", "paper_item_locations.json");
 
     private final ItemLedger ledger;
     private final Path statePath;
     private final NamespacedKey uidKey;
+    private final BukkitTask task;
+    private int ticks;
     private final Gson gson = new GsonBuilder().setPrettyPrinting().create();
     private final Map<String, Observed> previous = new LinkedHashMap<>();
     private final Map<String, PendingAction> pendingActions = new HashMap<>();
-    private final Set<String> reportedDuplicates = new HashSet<>();
-    private BukkitTask task;
-    private int ticks;
+    private final Map<UUID, Set<String>> byPlayer = new HashMap<>();
+    private final Map<String, Set<String>> byUid = new HashMap<>();
+    private final Map<String, String> reported = new HashMap<>();
+    private final Map<String, Set<UUID>> awaiting = new HashMap<>();
+    private final Map<String, String> candidates = new HashMap<>();
+    private final Map<String, ItemStack> cached = new HashMap<>();
+    private boolean stateDirty;
+    private final Map<UUID, Boolean> creative = new HashMap<>();
+    private boolean closed;
     private boolean detectCreative;
 
     public PaperItemTracker(Plugin plugin, ItemLedger ledger) {
@@ -58,32 +70,78 @@ public final class PaperItemTracker {
         this.ledger = ledger;
         this.uidKey = new NamespacedKey(plugin, "uid");
         loadState();
-        task = Bukkit.getScheduler().runTaskTimer(plugin, this::scan, 1L, 1L);
+        task = Bukkit.getScheduler().runTaskTimer(plugin, this::periodic, 1L, 5L);
     }
 
-    public void setDetectCreative(boolean detectCreative) {
+    private void periodic() {
+        scanNow();
+        if (++ticks % 120 == 0) flush();
+    }
+
+    public synchronized void setDetectCreative(boolean detectCreative) {
         this.detectCreative = detectCreative;
     }
 
-    public void noteAdminAction(Player player, String itemId, ItemAction action, String actor) {
+    public synchronized void noteAdminAction(Player player, String itemId, ItemAction action, String actor) {
         pendingActions.put(player.getUniqueId() + "|" + itemId, new PendingAction(action, actor));
     }
 
-    public void scanNow() {
-        scan();
+    // One writer for all location changes, attribution, durable logs and checkpoints.
+    // Only players owned by this callback may be sampled or matched as departures.
+    public synchronized void scanNow() {
+        scan(Bukkit.getOnlinePlayers().stream().filter(p -> p.isOnline() && !p.isDead()).toList());
     }
 
-    public void close() {
-        if (task != null) task.cancel();
-        saveState();
-        ledger.saveIfDirty();
+    synchronized void observe(Player... players) {
+        scan(List.of(players));
     }
 
-    private void scan() {
-        ticks++;
+    @EventHandler
+    public synchronized void onQuit(PlayerQuitEvent event) {
+        UUID id = event.getPlayer().getUniqueId();
+        creative.remove(id);
+        for (String key : byPlayer.getOrDefault(id, Set.of())) {
+            cached.remove(key);
+            String uid = previous.get(key).uid();
+            reported.remove(uid);
+            awaiting.remove(uid);
+            candidates.remove(uid);
+        }
+    }
+
+    synchronized void flush() {
+        if (closed) return;
+        if (ledger.saveIfDirty() && stateDirty) saveState();
+    }
+
+    public synchronized void close() {
+        task.cancel();
+        flush();
+        closed = true;
+    }
+
+    private void scan(List<? extends Player> players) {
+        try {
+            if (!closed) reconcile(players);
+        } finally {
+            // Never carry a command attribution into an unrelated later scan.
+            pendingActions.clear();
+        }
+    }
+
+    private void reconcile(List<? extends Player> players) {
         Set<UUID> onlinePlayers = new HashSet<>();
-        Bukkit.getOnlinePlayers().forEach(player -> onlinePlayers.add(player.getUniqueId()));
-        Map<String, RawStack> raw = collect();
+        Map<String, RawStack> raw = new LinkedHashMap<>();
+        for (Player player : players) {
+            onlinePlayers.add(player.getUniqueId());
+            creative.put(player.getUniqueId(), player.getGameMode() == GameMode.CREATIVE);
+            collectInventory(raw, player, player.getInventory(), "inventory", 36);
+            collectInventory(raw, player, player.getEnderChest(), "ender", 27);
+        }
+        // Only sampled owners participate in matching. Offline and foreign rows stay untouched.
+        Map<String, Observed> sampled = new LinkedHashMap<>();
+        for (UUID owner : onlinePlayers)
+            for (String key : byPlayer.getOrDefault(owner, Set.of())) sampled.put(key, previous.get(key));
         Map<String, Observed> next = new LinkedHashMap<>();
         Set<String> consumedOldLocations = new HashSet<>();
 
@@ -91,13 +149,20 @@ public final class PaperItemTracker {
         for (var entry : raw.entrySet()) {
             Observed old = previous.get(entry.getKey());
             RawStack current = entry.getValue();
-            if (old == null || !old.fingerprint().equals(current.fingerprint())) continue;
+            if (old == null || !old.itemId().equals(current.itemId())) continue;
+            if (!old.fingerprint().equals(current.fingerprint())) continue;
+            if (current.unchanged() && old.owner().equals(current.owner())) {
+                next.put(entry.getKey(), old);
+                consumedOldLocations.add(entry.getKey());
+                continue;
+            }
             String embedded = embeddedUid(current.stack());
             if (embedded != null && !embedded.equals(old.uid())) continue;
             Observed retained = current.observe(old.uid());
             next.put(entry.getKey(), retained);
             consumedOldLocations.add(entry.getKey());
-            ledger.setOwnerLocation(old.uid(), current.owner(), entry.getKey());
+            ensureLedger(old.uid(), current, entry.getKey());
+            if (current.stack().getMaxStackSize() == 1 && embedded == null) setEmbeddedUid(current, old.uid());
             if (old.count() != current.count()) {
                 ledger.updateCount(old.uid(), current.count());
                 int delta = current.count() - old.count();
@@ -117,17 +182,19 @@ public final class PaperItemTracker {
             if (next.containsKey(entry.getKey())) continue;
             RawStack current = entry.getValue();
             String uid = embeddedUid(current.stack());
-            Map.Entry<String, Observed> moved = findDeparture(current, uid, consumedOldLocations, onlinePlayers);
+            Map.Entry<String, Observed> moved = findDeparture(current, uid, consumedOldLocations, sampled);
             if (moved != null) {
                 uid = moved.getValue().uid();
                 consumedOldLocations.add(moved.getKey());
             }
-            if (uid == null) uid = recoverAtLocation(entry.getKey(), current);
+            if (uid == null && !previous.containsKey(entry.getKey())) {
+                uid = recoverAtLocation(entry.getKey(), current);
+            }
             if (uid == null) uid = UUID.randomUUID().toString();
 
             ensureLedger(uid, current, entry.getKey());
             if (current.stack().getMaxStackSize() == 1 && embeddedUid(current.stack()) == null) {
-                setEmbeddedUid(current.stack(), uid);
+                setEmbeddedUid(current, uid);
             }
             next.put(entry.getKey(), current.observe(uid));
 
@@ -142,19 +209,17 @@ public final class PaperItemTracker {
         }
 
         // Anything left behind disappeared from an observed player inventory.
-        for (var entry : previous.entrySet()) {
+        for (var entry : sampled.entrySet()) {
             if (consumedOldLocations.contains(entry.getKey())) continue;
             Observed old = entry.getValue();
-            if (!onlinePlayers.contains(old.playerUuid())) {
-                // Absence from the online scan is not an item movement.
-                next.put(entry.getKey(), old);
-                continue;
-            }
             PendingAction pending = pending(old.playerUuid(), old.itemId());
             if (pending != null && pending.action() != ItemAction.ADMIN_REMOVE) pending = null;
-            ItemAction action = pending != null ? pending.action() : ItemAction.DROP;
+            ItemAction action = pending != null ? pending.action() : ItemAction.UNKNOWN;
             String actor = pending != null ? pending.actor() : old.owner();
-            String destination = action == ItemAction.ADMIN_REMOVE ? "removed" : "ground-or-container";
+            String destination = action == ItemAction.ADMIN_REMOVE ? "removed" : "unknown";
+            // A second region may already have seen this PDC identity arrive.
+            var known = ledger.entry(old.uid());
+            if (known != null && !entry.getKey().equals(known.currentLocation)) continue;
             ledger.setOwnerLocation(old.uid(), destination, destination);
             if (action == ItemAction.ADMIN_REMOVE) {
                 ledger.setStatus(old.uid(), "REMOVED");
@@ -164,43 +229,63 @@ public final class PaperItemTracker {
                     actor, old.owner(), destination, entry.getKey()));
         }
 
-        previous.clear();
-        previous.putAll(next);
-        detectDuplicates(next);
-        // Command attribution is consumed by this immediate post-operation scan only.
-        pendingActions.clear();
-        if (ticks % 600 == 0) {
-            saveState();
-            ledger.saveIfDirty();
-        }
+        Set<String> touched = new HashSet<>();
+        sampled.forEach((key, old) -> {
+            touched.add(old.uid());
+            if (old.equals(next.get(key))) return;
+            stateDirty = true;
+            previous.remove(key);
+            if (!next.containsKey(key)) cached.remove(key);
+            removeIndex(byUid, old.uid(), key);
+            removeIndex(byPlayer, old.playerUuid(), key);
+        });
+        next.forEach((key, value) -> {
+            touched.add(value.uid());
+            if (!previous.containsKey(key)) {
+                stateDirty = true;
+                put(key, value);
+            }
+        });
+        for (String uid : touched) detectDuplicate(uid, onlinePlayers);
     }
 
-    private Map<String, RawStack> collect() {
-        Map<String, RawStack> out = new LinkedHashMap<>();
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            collectInventory(out, player, player.getInventory(), "inventory", 36);
-            collectInventory(out, player, player.getEnderChest(), "ender", player.getEnderChest().getSize());
-        }
-        return out;
+    private static <K> void removeIndex(Map<K, Set<String>> index, K owner, String location) {
+        var keys = index.get(owner);
+        keys.remove(location);
+        if (keys.isEmpty()) index.remove(owner);
+    }
+
+    private void put(String key, Observed value) {
+        previous.put(key, value);
+        byPlayer.computeIfAbsent(value.playerUuid(), ignored -> new HashSet<>()).add(key);
+        byUid.computeIfAbsent(value.uid(), ignored -> new HashSet<>()).add(key);
     }
 
     private void collectInventory(Map<String, RawStack> out, Player player, Inventory inventory,
                                   String kind, int slots) {
         for (int slot = 0; slot < Math.min(slots, inventory.getSize()); slot++) {
             ItemStack stack = inventory.getItem(slot);
-            if (stack == null || stack.isEmpty()) continue;
+            if (stack == null || stack.getAmount() <= 0 || stack.getType() == org.bukkit.Material.AIR) continue;
             String location = "paper:player:" + player.getUniqueId() + ":" + kind + ":" + slot;
+            ItemStack last = cached.get(location);
+            var old = previous.get(location);
+            String digest;
+            boolean unchanged = old != null && stack.equals(last);
+            if (unchanged) digest = old.fingerprint();
+            else {
+                digest = fingerprint(stack);
+                cached.put(location, stack.clone());
+            }
             out.put(location, new RawStack(player.getUniqueId(), player.getName(), itemId(stack),
-                    stack.getAmount(), fingerprint(stack), stack));
+                    stack.getAmount(), digest, stack, inventory, slot, unchanged));
         }
     }
 
     private Map.Entry<String, Observed> findDeparture(RawStack current, String embedded,
-                                                       Set<String> consumed, Set<UUID> onlinePlayers) {
-        for (var entry : previous.entrySet()) {
+                                                       Set<String> consumed, Map<String, Observed> sampled) {
+        for (var entry : sampled.entrySet()) {
             if (consumed.contains(entry.getKey())) continue;
             Observed old = entry.getValue();
-            if (!onlinePlayers.contains(old.playerUuid())) continue;
             if (embedded != null && embedded.equals(old.uid())) return entry;
             if (embedded == null && old.fingerprint().equals(current.fingerprint())
                     && old.count() == current.count()) return entry;
@@ -209,11 +294,7 @@ public final class PaperItemTracker {
     }
 
     private String recoverAtLocation(String location, RawStack current) {
-        for (var entry : ledger.allEntries()) {
-            if (location.equals(entry.currentLocation) && current.itemId().equals(entry.itemId)
-                    && "ACTIVE".equals(entry.status)) return entry.uid;
-        }
-        return null;
+        return ledger.recoverAtLocation(location, current.itemId());
     }
 
     private void ensureLedger(String uid, RawStack stack, String location) {
@@ -222,40 +303,55 @@ public final class PaperItemTracker {
             ledger.registerIdentity(identity, stack.itemId(), stack.count(), stack.owner(), location);
             ledger.setCreatorName(uid, stack.owner());
         } else {
+            var entry = ledger.entry(uid);
+            if (entry != null && !"ACTIVE".equals(entry.status)) ledger.setStatus(uid, "ACTIVE");
             ledger.updateCount(uid, stack.count());
             ledger.setOwnerLocation(uid, stack.owner(), location);
         }
     }
 
     private PendingAction pending(UUID playerUuid, String itemId) {
-        PendingAction action = pendingActions.get(playerUuid + "|" + itemId);
-        return action;
+        return pendingActions.get(playerUuid + "|" + itemId);
     }
 
-    private void detectDuplicates(Map<String, Observed> observations) {
-        Map<String, List<String>> locations = new HashMap<>();
-        for (var entry : observations.entrySet()) {
-            Observed observed = entry.getValue();
-            Player player = Bukkit.getPlayer(observed.playerUuid());
-            if (player == null) continue;
-            if (!detectCreative && player.getGameMode().name().equals("CREATIVE")) continue;
-            locations.computeIfAbsent(observed.uid(), ignored -> new ArrayList<>()).add(entry.getKey());
+    private void detectDuplicate(String uid, Set<UUID> sampled) {
+        var keys = byUid.getOrDefault(uid, Set.of());
+        if (keys.size() < 2) {
+            reported.remove(uid);
+            awaiting.remove(uid);
+            candidates.remove(uid);
+            return;
         }
-        Set<String> active = new HashSet<>();
-        locations.forEach((uid, found) -> {
-            if (found.size() < 2) return;
-            String key = uid + "|" + String.join("|", found);
-            active.add(key);
-            if (reportedDuplicates.add(key)) {
-                Observed sample = observations.get(found.getFirst());
-                ItemMovementEvent event = ItemMovementEvent.of(uid, ItemAction.DUPLICATE_DETECTED,
-                        sample.itemId(), sample.count(), null, found.getFirst(), found.getLast(), String.join(",", found));
-                ledger.recordEvent(event);
-                ledger.recordDuplicate(event);
-                Bukkit.getLogger().warning("[AdminTools] Duplicate item UID " + uid + " at " + found);
-            }
-        });
-        reportedDuplicates.retainAll(active);
+        List<String> found = new ArrayList<>();
+        Set<UUID> owners = new HashSet<>();
+        if (keys.size() >= 2) for (String key : keys) {
+            UUID owner = previous.get(key).playerUuid();
+            Boolean mode = creative.get(owner);
+            if (mode == null || !detectCreative && mode) continue;
+            found.add(key);
+            owners.add(owner);
+        }
+        if (found.size() < 2) {
+            awaiting.remove(uid);
+            candidates.remove(uid);
+            reported.remove(uid);
+            return;
+        }
+        // A destination may have sampled before the source region noticed departure.
+        found.sort(String::compareTo);
+        String signature = String.join(",", found);
+        if (!signature.equals(candidates.put(uid, signature))) awaiting.put(uid, new HashSet<>(owners));
+        var stale = awaiting.get(uid);
+        stale.retainAll(owners);
+        stale.removeAll(sampled);
+        if (!stale.isEmpty()) return;
+        if (signature.equals(reported.put(uid, signature))) return;
+        Observed sample = previous.get(found.getFirst());
+        ItemMovementEvent event = ItemMovementEvent.of(uid, ItemAction.DUPLICATE_DETECTED,
+                sample.itemId(), sample.count(), null, found.getFirst(), found.getLast(), signature);
+        ledger.recordEvent(event);
+        ledger.recordDuplicate(event);
+        Bukkit.getLogger().warning("[AdminTools] Duplicate item UID " + uid + " at " + found);
     }
 
     private String embeddedUid(ItemStack stack) {
@@ -268,7 +364,8 @@ public final class PaperItemTracker {
         }
     }
 
-    private void setEmbeddedUid(ItemStack stack, String uid) {
+    private void setEmbeddedUid(RawStack raw, String uid) {
+        ItemStack stack = raw.stack();
         stack.editPersistentDataContainer(pdc -> pdc.set(uidKey, PersistentDataType.STRING, uid));
     }
 
@@ -289,29 +386,42 @@ public final class PaperItemTracker {
     }
 
     private void loadState() {
-        if (!Files.exists(statePath)) return;
-        try {
+        if (Files.notExists(statePath)) return;
+        try (var reader = Files.newBufferedReader(statePath)) {
             Type type = new TypeToken<Map<String, Observed>>() {}.getType();
-            Map<String, Observed> loaded = gson.fromJson(Files.readString(statePath), type);
-            if (loaded != null) previous.putAll(loaded);
+            Map<String, Observed> loaded = gson.fromJson(reader, type);
+            for (var entry : loaded.entrySet()) {
+                Observed old = entry.getValue();
+                UUID.fromString(old.uid());
+                if (old.count() <= 0 || old.owner() == null || old.playerUuid() == null || old.itemId() == null || old.fingerprint() == null
+                        || !entry.getKey().matches("paper:player:" + old.playerUuid()
+                        + ":(inventory:([0-9]|[12][0-9]|3[0-5])|ender:([0-9]|1[0-9]|2[0-6]))")) {
+                    throw new IllegalStateException("Invalid observation " + entry.getKey());
+                }
+            }
+            loaded.forEach(this::put);
+            Path generation = statePath.resolveSibling(statePath.getFileName() + ".generation");
+            if (!Files.exists(generation) || !Files.readString(generation).equals(ledger.generation())) {
+                stateDirty = true;
+                System.err.println("[AdminTools] Unpaired checkpoints, reconciling observed slots against ledger");
+            }
         } catch (Exception exception) {
-            System.err.println("[AdminTools] Failed to load Paper item locations: " + exception.getMessage());
+            throw AuditFiles.invalid(statePath, exception);
         }
     }
 
     private void saveState() {
         try {
-            Files.createDirectories(statePath.getParent());
-            Path temporary = statePath.resolveSibling(statePath.getFileName() + ".tmp");
-            Files.writeString(temporary, gson.toJson(previous));
-            Files.move(temporary, statePath, StandardCopyOption.REPLACE_EXISTING);
+            AuditFiles.save(statePath, Map.copyOf(previous));
+            Files.writeString(statePath.resolveSibling(statePath.getFileName() + ".generation"), ledger.generation());
+            stateDirty = false;
         } catch (Exception exception) {
             System.err.println("[AdminTools] Failed to save Paper item locations: " + exception.getMessage());
         }
     }
 
     private record RawStack(UUID playerUuid, String owner, String itemId, int count,
-                            String fingerprint, ItemStack stack) {
+                            String fingerprint, ItemStack stack, Inventory inventory, int slot, boolean unchanged) {
         Observed observe(String uid) {
             return new Observed(uid, playerUuid, owner, itemId, count, fingerprint);
         }

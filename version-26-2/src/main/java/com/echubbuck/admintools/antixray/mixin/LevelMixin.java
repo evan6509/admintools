@@ -25,7 +25,7 @@ import org.spongepowered.asm.mixin.injection.callback.LocalCapture;
 public abstract class LevelMixin implements ILevel, LevelAccessor {
 
     @Unique
-    public ChunkPacketBlockController chunkPacketBlockController;
+    public volatile ChunkPacketBlockController chunkPacketBlockController;
 
     @Shadow
     @Final

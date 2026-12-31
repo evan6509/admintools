@@ -13,10 +13,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class PlayerItemMixin {
 
     @Inject(method = "drop(Lnet/minecraft/world/item/ItemStack;Z)Lnet/minecraft/world/entity/item/ItemEntity;",
-            at = @At("HEAD"))
+            at = @At("RETURN"))
     private void admintools$onDrop(ItemStack stack, boolean includeThrow,
                                    CallbackInfoReturnable<ItemEntity> cir) {
-        if (stack == null || stack.isEmpty()) return;
+        if (cir.getReturnValue() == null) return;
+        stack = cir.getReturnValue().getItem();
         if (AdminToolsMod.getItemEventSink() != null) {
             AdminToolsMod.getItemEventSink().onDrop((Player) (Object) this, stack);
         }

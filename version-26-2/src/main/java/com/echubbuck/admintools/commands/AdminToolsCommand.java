@@ -6,7 +6,7 @@ import com.mojang.brigadier.CommandDispatcher;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
-import net.minecraft.server.permissions.Permissions;
+import com.echubbuck.admintools.common.PermissionManager;
 
 /** Root maintenance command for live AdminTools configuration. */
 public final class AdminToolsCommand {
@@ -14,7 +14,7 @@ public final class AdminToolsCommand {
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("admintools")
-                .requires(source -> source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER))
+                .requires(source -> source.permissions().hasPermission(PermissionManager.OWNER))
                 .then(Commands.literal("reload")
                         .executes(ctx -> {
                             boolean loaded = AdminToolsMod.reloadConfiguration(ctx.getSource().getServer());

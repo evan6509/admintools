@@ -26,12 +26,13 @@ public final class PaperAdminToolsPlugin extends JavaPlugin {
         itemLedger = new ItemLedger();
         inventoryViewer = new InventoryViewer(this, actionLogger);
         itemTracker = new PaperItemTracker(this, itemLedger);
-        containerAuditor = new PaperContainerAuditor();
+        containerAuditor = new PaperContainerAuditor(this);
         auditCommands = new PaperAuditCommands(this);
         applyConfiguration();
 
         getServer().getPluginManager().registerEvents(inventoryViewer, this);
         getServer().getPluginManager().registerEvents(containerAuditor, this);
+        getServer().getPluginManager().registerEvents(itemTracker, this);
         AdminCommandRouter router = new AdminCommandRouter(this);
         for (String name : List.of("admintools", "invsee", "endersee", "adminaccess",
                 "itemtrace", "adminitem", "containertrace")) {

@@ -41,6 +41,40 @@ class ViewerTransactionTest {
     }
     private int count(ItemStack item) { return item == null ? 0 : item.getAmount(); }
 
+    @Test void rejectedShiftWritesRestoreBothInventories() {
+        for (int index : new int[]{0, 1, 2}) try (var f = new ViewerFixture()) {
+            var admin = f.player("Admin"); var target = f.player("Target");
+            target.getInventory().setItem(0, PaperTestSupport.item(Material.DIAMOND, 5));
+            admin.getInventory().setItem(0, PaperTestSupport.item(Material.DIAMOND, 63));
+            open(f, admin, target, true);
+            var rejected = index == 2 ? target.getInventory() : admin.getInventory();
+            doNothing().when(rejected)
+                    .setItem(eq(index % 2), nullable(ItemStack.class));
+            click(f, admin, 0, ClickType.SHIFT_LEFT, InventoryAction.MOVE_TO_OTHER_INVENTORY);
+            assertEquals(5, count(target.getInventory().getItem(0)));
+            assertEquals(63, count(admin.getInventory().getItem(0)));
+            assertNull(admin.getInventory().getItem(1));
+        }
+    }
+
+    @Test void rejectedCursorAndRevokedClickKeepOriginalSlot() {
+        try (var f = new ViewerFixture()) {
+            var admin = f.player("Admin"); var target = f.player("Target");
+            target.getInventory().setItem(0, PaperTestSupport.item(Material.DIAMOND, 5));
+            open(f, admin, target, true);
+            doNothing().when(admin).setItemOnCursor(nullable(ItemStack.class));
+            click(f, admin, 0, ClickType.LEFT, InventoryAction.PICKUP_ALL);
+            assertEquals(5, count(target.getInventory().getItem(0)));
+            when(f.permissions.canUse(any(), anyString())).thenReturn(false);
+            clearInvocations(target.getInventory());
+            click(f, admin, 0, ClickType.LEFT, InventoryAction.PICKUP_ALL);
+            verify(target.getInventory(), never()).setItem(anyInt(), nullable(ItemStack.class));
+            var before = admin.getOpenInventory();
+            f.tick();
+            assertNotSame(before, admin.getOpenInventory());
+        }
+    }
+
     @Test void untouchedClosePreservesDropsAcquisitionsAndUnrelatedSlots() {
         try (var f = new ViewerFixture()) {
             var admin = f.player("Admin"); var target = f.player("Target");
@@ -60,6 +94,9 @@ class ViewerTransactionTest {
             target.getInventory().setItem(5, PaperTestSupport.item(Material.DIAMOND, 10));
             open(f, first, target, true); open(f, second, target, true);
             target.getInventory().setItem(5, PaperTestSupport.item(Material.DIAMOND, 4));
+            click(f, first, 5, ClickType.RIGHT, InventoryAction.PICKUP_HALF);
+            assertNull(first.getItemOnCursor());
+            assertEquals(4, count(target.getInventory().getItem(5)));
             click(f, first, 5, ClickType.RIGHT, InventoryAction.PICKUP_HALF);
             click(f, second, 5, ClickType.LEFT, InventoryAction.PICKUP_ALL);
             assertEquals(2, count(first.getItemOnCursor()));
@@ -136,7 +173,7 @@ class ViewerTransactionTest {
     }
 
     @Test void deferredDragAbortsAfterCursorChangeCloseReplacementOrTargetDeparture() {
-        for (String change : new String[]{"cursor", "close", "replace", "offline"}) {
+        for (String change : new String[]{"cursor", "close", "replace", "offline", "revoke"}) {
             try (var f = new ViewerFixture()) {
                 var admin = f.player("Admin"); var target = f.player("Target");
                 open(f, admin, target, true);
@@ -145,6 +182,7 @@ class ViewerTransactionTest {
                     case "cursor" -> admin.setItemOnCursor(PaperTestSupport.item(Material.EMERALD, 1));
                     case "close" -> admin.closeInventory();
                     case "replace" -> f.viewer.openEnderChest(admin, target);
+                    case "revoke" -> when(f.permissions.canUse(any(), anyString())).thenReturn(false);
                     case "offline" -> when(target.isOnline()).thenReturn(false);
                 }
                 runQueued(f);

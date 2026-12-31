@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Objects;
 
 public class Config {
-    public static Toml toml;
+    public static volatile Toml toml;
 
     /**
      * Reads and validates the file, creating it from the packaged defaults if it is missing.

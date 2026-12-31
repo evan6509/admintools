@@ -45,6 +45,220 @@ import java.util.UUID;
 public class AdminToolsGameTests {
 
     @GameTest
+    public void cursorSplitsAndConsumptionReconcile(GameTestHelper helper) {
+        ServerPlayer p = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        var tracker = AdminToolsMod.getItemMovementTracker();
+        var ledger = AdminToolsMod.getItemLedger();
+        var players = java.util.List.of(p);
+        ItemStack stack = new ItemStack(Items.APPLE, 8);
+        p.getInventory().setItem(0, stack);
+        tracker.baselinePlayer(p);
+        String uid = ItemUidComponent.get(stack).toString();
+        ledger.updateCount(uid, 1);
+        ledger.setOwnerLocation(uid, "container", "container");
+        tracker.baselinePlayer(p);
+        helper.assertTrue(ledger.entry(uid).count == 8 && p.getScoreboardName().equals(ledger.entry(uid).currentOwner),
+                "baseline retained stale metadata");
+        p.getInventory().setItem(0, ItemStack.EMPTY);
+        p.containerMenu.setCarried(stack);
+        tracker.scanPlayers(players);
+        tracker.scanPlayers(players);
+        p.containerMenu.setCarried(ItemStack.EMPTY);
+        p.getInventory().setItem(1, stack);
+        p.getInventory().setItem(2, stack.split(2));
+        p.getInventory().setItem(3, stack.split(3));
+        tracker.scanPlayers(players);
+        helper.assertTrue(ledger.eventsByUid(uid).isEmpty() && ledger.entry(uid).count == 3,
+                "cursor or split invented external movement");
+        stack.consume(1, p);
+        tracker.scanPlayers(players);
+        helper.assertTrue(ledger.eventsByUid(uid).size() == 1
+                && ledger.eventsByUid(uid).getFirst().action() == ItemAction.CONSUMED, "consumption misclassified");
+        tracker.forgetPlayer(p.getUUID());
+        helper.succeed();
+    }
+
+    @GameTest
+    public void dragKeepsDestinationAndRevokeStopsEdits(GameTestHelper helper) {
+        ServerPlayer admin = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        ServerPlayer target = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        var permissions = AdminToolsMod.getPermissionManager();
+        permissions.grant(admin.getUUID(), "admintools.invsee.edit");
+        var menu = new InvSeeScreenHandler(1, admin.getInventory(), target, true);
+        var inv = target.getInventory();
+        inv.setItem(0, new ItemStack(Items.EMERALD, 1));
+        var manager = AdminToolsMod.getItemIdentityManager();
+        var destination = manager.ensureIdentity(inv.getItem(0), "TEST", null, null);
+        menu.setCarried(new ItemStack(Items.EMERALD, 10));
+        var cursor = manager.ensureIdentity(menu.getCarried(), "TEST", null, null);
+        menu.clicked(-999, 0, ContainerInput.QUICK_CRAFT, admin);
+        for (int slot = 0; slot < 3; slot++) menu.clicked(slot, 1, ContainerInput.QUICK_CRAFT, admin);
+        menu.clicked(-999, 2, ContainerInput.QUICK_CRAFT, admin);
+        helper.assertTrue(menu.getCarried().getCount() == 1 && inv.getItem(0).getCount() == 4
+                && inv.getItem(1).getCount() == 3 && inv.getItem(2).getCount() == 3, "drag lost quantity");
+        helper.assertTrue(destination.equals(ItemUidComponent.get(inv.getItem(0)))
+                && cursor.equals(ItemUidComponent.get(menu.getCarried())), "drag replaced an existing UID");
+        var ids = java.util.Set.of(cursor, destination, ItemUidComponent.get(inv.getItem(1)), ItemUidComponent.get(inv.getItem(2)));
+        AdminToolsMod.getItemDuplicateDetector().scanPlayers(java.util.List.of(target));
+        for (UUID id : ids) helper.assertTrue(AdminToolsMod.getItemLedger().duplicateAlertCount(id.toString()) == 0,
+                "normal drag raised a duplicate alert");
+        permissions.remove(admin.getUUID(), "admintools.invsee.edit");
+        menu.clicked(4, 0, ContainerInput.PICKUP, admin);
+        helper.assertTrue(!menu.stillValid(admin) && inv.getItem(4).isEmpty(), "revoked viewer could edit");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void partialWithdrawalKeepsParentAndDelayedReturnUsesPreviousOwner(GameTestHelper helper) {
+        BlockPos pos = new BlockPos(1, 1, 1);
+        helper.setBlock(pos, Blocks.BARREL);
+        var barrel = helper.getBlockEntity(pos, BarrelBlockEntity.class);
+        var player = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        var tracker = AdminToolsMod.getContainerAuditTracker();
+        var movement = AdminToolsMod.getItemMovementTracker();
+        var ledger = AdminToolsMod.getItemLedger();
+        tracker.setEnabled(true);
+        var stack = new ItemStack(Items.IRON_INGOT, 8);
+        barrel.setItem(0, stack);
+        movement.baselinePlayer(player);
+        tracker.onOpen(player, barrel);
+        String parent = ItemUidComponent.get(stack).toString();
+        ItemStack child = stack.split(3);
+        player.getInventory().setItem(0, child);
+        movement.scanPlayers(java.util.List.of(player));
+        tracker.onClose(player, barrel);
+        var source = ledger.entry(parent);
+        var destination = ledger.entry(ItemUidComponent.get(child).toString());
+        helper.assertTrue(source.count == 5 && "container".equals(source.currentOwner)
+                && destination.count == 3 && player.getScoreboardName().equals(destination.currentOwner),
+                "withdrawal assigned chest parent to viewer");
+        player.getInventory().setItem(1, barrel.removeItemNoUpdate(0));
+        movement.scanPlayers(java.util.List.of(player));
+        helper.assertTrue(ledger.eventsByUid(parent).getLast().action() == ItemAction.CONTAINER_WITHDRAWAL
+                && ledger.eventsByUid(parent).getLast().count() == 5, "stored container evidence lost");
+        movement.forgetPlayer(player.getUUID());
+        helper.succeed();
+    }
+
+    @GameTest
+    public void chestSplitsAndPassThrough(GameTestHelper helper) {
+        BlockPos pos = new BlockPos(1, 1, 1);
+        helper.setBlock(pos, Blocks.BARREL);
+        var barrel = helper.getBlockEntity(pos, BarrelBlockEntity.class);
+        var first = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        var second = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        var tracker = AdminToolsMod.getContainerAuditTracker();
+        tracker.setEnabled(true);
+        var movement = AdminToolsMod.getItemMovementTracker();
+        var players = java.util.List.of(first, second);
+        var stack = new ItemStack(Items.DIAMOND, 4);
+        first.getInventory().setItem(0, stack);
+        movement.baselinePlayer(first);
+        movement.baselinePlayer(second);
+        String uid = ItemUidComponent.get(stack).toString();
+        barrel.setItem(0, new ItemStack(Items.IRON_INGOT, 8));
+        tracker.onOpen(first, barrel);
+        tracker.onOpen(second, barrel);
+        barrel.setItem(1, barrel.getItem(0).split(3));
+        barrel.setItem(2, first.getInventory().removeItemNoUpdate(0));
+        movement.scanPlayers(players);
+        second.getInventory().setItem(0, barrel.removeItemNoUpdate(2));
+        tracker.onClose(first, barrel);
+        tracker.onClose(second, barrel);
+        movement.scanPlayers(players);
+        var summary = tracker.recentEvents().getLast();
+        helper.assertTrue(summary.added().isEmpty() && summary.removed().isEmpty(), "false net movement");
+        var ledger = AdminToolsMod.getItemLedger();
+        helper.assertTrue(ledger.entry(uid).count == 4 && second.getScoreboardName().equals(ledger.entry(uid).currentOwner)
+                && ledger.eventsByUid(uid).size() == 2, "pass-through lost or duplicated");
+        players.forEach(player -> movement.forgetPlayer(player.getUUID()));
+        helper.succeed();
+    }
+
+    @GameTest
+    public void placementAndUnexplainedLossNeverBecomeGround(GameTestHelper helper) {
+        var player = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        var stack = new ItemStack(Items.STONE, 2);
+        var tracker = AdminToolsMod.getItemMovementTracker();
+        var ledger = AdminToolsMod.getItemLedger();
+        var players = java.util.List.of(player);
+        player.getInventory().setItem(0, stack);
+        tracker.baselinePlayer(player);
+        String uid = ItemUidComponent.get(stack).toString();
+        for (int n = 0; n < 2; n++) {
+            AdminToolsMod.getItemEventSink().onPlace(player, stack);
+            stack.consume(1, player);
+            tracker.scanPlayers(players);
+        }
+        helper.assertTrue(ledger.entry(uid).count == 0 && ledger.eventsByUid(uid).size() == 2
+                && ledger.eventsByUid(uid).stream().allMatch(e -> e.action() == ItemAction.PLACE), "double placement debit");
+        stack = new ItemStack(Items.OAK_LOG, 3);
+        player.getInventory().setItem(0, stack);
+        tracker.baselinePlayer(player);
+        uid = ItemUidComponent.get(stack).toString();
+        player.getInventory().setItem(0, ItemStack.EMPTY);
+        tracker.scanPlayers(players);
+        helper.assertTrue(ledger.eventsByUid(uid).getFirst().action() == ItemAction.UNKNOWN
+                && !"ground".equals(ledger.entry(uid).currentOwner), "unexplained crafting loss was a drop");
+        tracker.forgetPlayer(player.getUUID());
+        helper.succeed();
+    }
+
+    @GameTest
+    public void mergeEvidenceIsExclusive(GameTestHelper helper) {
+        var player = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        var tracker = AdminToolsMod.getItemMovementTracker();
+        var ledger = AdminToolsMod.getItemLedger();
+        var inv = player.getInventory();
+        var players = java.util.List.of(player);
+        for (int i = 0; i < 3; i++) inv.setItem(i, new ItemStack(Items.APPLE, 5));
+        tracker.baselinePlayer(player);
+        var first = inv.removeItemNoUpdate(1);
+        var second = inv.removeItemNoUpdate(2);
+        inv.getItem(0).grow(5);
+        tracker.scanPlayers(players);
+        for (ItemStack lost : java.util.List.of(first, second))
+            helper.assertTrue("ACTIVE".equals(ledger.entry(ItemUidComponent.get(lost).toString()).status),
+                    "ambiguous merge retired a live UID");
+        inv.setItem(1, first);
+        tracker.baselinePlayer(player);
+        inv.removeItemNoUpdate(1);
+        inv.getItem(0).grow(5);
+        tracker.scanPlayers(players);
+        helper.assertTrue("MERGED".equals(ledger.entry(ItemUidComponent.get(first).toString()).status),
+                "compatible unique merge missed");
+        inv.setItem(1, second);
+        tracker.baselinePlayer(player);
+        inv.removeItemNoUpdate(1);
+        AdminToolsMod.getItemEventSink().onDrop(player, second);
+        inv.getItem(0).grow(5);
+        tracker.scanPlayers(players);
+        var donor = ledger.entry(ItemUidComponent.get(second).toString());
+        helper.assertTrue("ACTIVE".equals(donor.status) && "ground".equals(donor.currentOwner), "drop mistaken for merge");
+        tracker.forgetPlayer(player.getUUID());
+        helper.succeed();
+    }
+
+    @GameTest
+    public void groundMergeRetiresOnlyAbsorbedDonor(GameTestHelper helper) {
+        var receiver = pickupEntity(helper, new ItemStack(Items.APPLE, 4));
+        var donor = pickupEntity(helper, new ItemStack(Items.APPLE, 3));
+        String source = ItemUidComponent.get(donor.getItem()).toString();
+        String destination = ItemUidComponent.get(receiver.getItem()).toString();
+        try {
+            var type = net.minecraft.world.entity.item.ItemEntity.class;
+            var merge = type.getDeclaredMethod("merge", type, ItemStack.class, type, ItemStack.class);
+            merge.setAccessible(true);
+            merge.invoke(null, receiver, receiver.getItem(), donor, donor.getItem());
+        } catch (ReflectiveOperationException failure) { throw new IllegalStateException(failure); }
+        var ledger = AdminToolsMod.getItemLedger();
+        helper.assertTrue(ledger.entry(source).count == 0 && "MERGED".equals(ledger.entry(source).status)
+                && ledger.entry(destination).count == 7 && ledger.entry(destination).parents.contains(source)
+                && ledger.eventsByUid(source).getFirst().count() == 3, "incorrect ground merge");
+        helper.succeed();
+    }
+
+    @GameTest
     public void giveCreatesIdentity(GameTestHelper helper) {
         Player p = helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
         ItemStack stack = new ItemStack(Items.DIAMOND, 1);
@@ -171,6 +385,7 @@ public class AdminToolsGameTests {
         var pos = helper.absolutePos(new BlockPos(1, 1, 1));
         var entity = new net.minecraft.world.entity.item.ItemEntity(helper.getLevel(), pos.getX(), pos.getY(), pos.getZ(), stack, 0, 0, 0);
         entity.setNoPickUpDelay();
+        helper.assertTrue(helper.getLevel().addFreshEntity(entity), "pickup entity was not added");
         return entity;
     }
 
@@ -313,6 +528,53 @@ public class AdminToolsGameTests {
     }
 
     @GameTest
+    public void invseeThrowDoesNotBecomeAdminTransfer(GameTestHelper helper) {
+        var admin = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        var target = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        var tracker = AdminToolsMod.getItemMovementTracker();
+        var ledger = AdminToolsMod.getItemLedger();
+        var stack = new ItemStack(Items.DIAMOND, 4);
+        target.getInventory().setItem(0, stack);
+        tracker.baselinePlayer(target);
+        tracker.baselinePlayer(admin);
+        String uid = ItemUidComponent.get(stack).toString();
+        AdminToolsMod.getPermissionManager().grant(admin.getUUID(), "admintools.invsee.edit");
+        var menu = new InvSeeScreenHandler(1, admin.getInventory(), target, true);
+        menu.clicked(0, 1, ContainerInput.THROW, admin);
+        tracker.scanPlayers(java.util.List.of(admin, target));
+        helper.assertTrue(target.getInventory().getItem(0).isEmpty() && menu.getCarried().isEmpty(),
+                "throw did not remove target slot");
+        helper.assertTrue(ledger.eventsByUid(uid).stream().noneMatch(e -> e.action() == ItemAction.ADMIN_MOVE)
+                && !admin.getScoreboardName().equals(ledger.entry(uid).currentOwner), "throw credited viewer");
+        tracker.forgetPlayer(admin.getUUID());
+        tracker.forgetPlayer(target.getUUID());
+        helper.succeed();
+    }
+
+    @GameTest
+    public void sameTickRecipientTakesPrecedenceOverMerge(GameTestHelper helper) {
+        var first = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        var second = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        var tracker = AdminToolsMod.getItemMovementTracker();
+        var ledger = AdminToolsMod.getItemLedger();
+        first.getInventory().setItem(0, new ItemStack(Items.EMERALD, 3));
+        first.getInventory().setItem(1, new ItemStack(Items.EMERALD, 5));
+        tracker.baselinePlayer(first);
+        tracker.baselinePlayer(second);
+        var moved = first.getInventory().removeItemNoUpdate(1);
+        String uid = ItemUidComponent.get(moved).toString();
+        first.getInventory().getItem(0).grow(5);
+        second.getInventory().setItem(0, moved);
+        tracker.scanPlayers(java.util.List.of(second, first));
+        helper.assertTrue(ledger.eventsByUid(uid).size() == 1
+                && ledger.eventsByUid(uid).getFirst().action() == ItemAction.TRANSFER
+                && "ACTIVE".equals(ledger.entry(uid).status), "receiver was retired or double-counted");
+        tracker.forgetPlayer(first.getUUID());
+        tracker.forgetPlayer(second.getUUID());
+        helper.succeed();
+    }
+
+    @GameTest
     public void editableInvseeAttributesAdminMove(GameTestHelper helper) {
         ServerPlayer admin = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
         ServerPlayer target = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
@@ -320,6 +582,7 @@ public class AdminToolsGameTests {
         target.getInventory().setItem(0, stack);
         UUID uid = AdminToolsMod.getItemIdentityManager().ensureIdentity(
                 stack, "TEST", target.getUUID(), target.getScoreboardName());
+        AdminToolsMod.getPermissionManager().grant(admin.getUUID(), "admintools.invsee.edit");
         InvSeeScreenHandler menu = new InvSeeScreenHandler(1, admin.getInventory(), target, true);
 
         menu.clicked(0, 0, ContainerInput.PICKUP, admin);
@@ -347,6 +610,7 @@ public class AdminToolsGameTests {
         ServerPlayer admin = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
         ServerPlayer target = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
         target.getInventory().setItem(0, new ItemStack(Items.GOLD_INGOT, 1));
+        AdminToolsMod.getPermissionManager().grant(admin.getUUID(), "admintools.invsee.edit");
         InvSeeScreenHandler menu = new InvSeeScreenHandler(1, admin.getInventory(), target, true);
         for (int i = 0; i < 36; i++) {
             if (menu.slots.get(i).index != i) {
@@ -373,6 +637,7 @@ public class AdminToolsGameTests {
         ServerPlayer admin = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
         ServerPlayer target = (ServerPlayer) helper.makeMockServerPlayer(net.minecraft.world.level.GameType.SURVIVAL);
         target.getInventory().setItem(0, new ItemStack(Items.EMERALD, 3));
+        AdminToolsMod.getPermissionManager().grant(admin.getUUID(), "admintools.invsee.edit");
         InvSeeScreenHandler menu = new InvSeeScreenHandler(1, admin.getInventory(), target, false);
 
         menu.clicked(0, 0, ContainerInput.PICKUP, admin);

@@ -1,5 +1,7 @@
 package com.echubbuck.admintools.gui;
 
+import com.echubbuck.admintools.common.PermissionNodes;
+import com.echubbuck.admintools.AdminToolsMod;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.player.Inventory;
@@ -10,11 +12,12 @@ import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
 public class EnderSeeScreenHandler extends AbstractContainerMenu {
-    private final ServerPlayer target;
+    private final ServerPlayer target, admin;
 
     public EnderSeeScreenHandler(int syncId, Inventory adminInventory, ServerPlayer target) {
         super(MenuType.GENERIC_9x3, syncId);
         this.target = target;
+        admin = (ServerPlayer) adminInventory.player;
 
         Container enderChest = target.getEnderChestInventory();
 
@@ -38,12 +41,25 @@ public class EnderSeeScreenHandler extends AbstractContainerMenu {
     }
 
     @Override
+    public void clicked(int slot, int button, net.minecraft.world.inventory.ContainerInput input, Player player) {
+        if (stillValid(player)) super.clicked(slot, button, input, player);
+    }
+
+    @Override
     public ItemStack quickMoveStack(Player player, int slot) {
         return ItemStack.EMPTY;
     }
 
     @Override
+    public void broadcastChanges() {
+        if (admin != null && stillValid(admin)) super.broadcastChanges();
+    }
+
+    @Override
     public boolean stillValid(Player player) {
-        return target.isAlive() && !target.hasDisconnected();
+        return player == admin && admin.isAlive() && !admin.hasDisconnected()
+                && target.isAlive() && !target.hasDisconnected()
+                && AdminToolsMod.getConfigManager().getBoolean("enable_ender_chest_viewer", true)
+                && AdminToolsMod.hasAccess(admin.createCommandSourceStack(), PermissionNodes.ENDERSEE);
     }
 }

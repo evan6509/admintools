@@ -26,6 +26,14 @@ final class FoliaPlatform extends Platform {
                 .runAtFixedRate(plugin, task -> tick.run(), 1L, 5L)::cancel;
     }
 
+    @Override void reply(org.bukkit.command.CommandSender sender, Runnable action) {
+        if (stopped) return;
+        if (sender instanceof Player player) player(player, action, () -> {});
+        else plugin.getServer().getGlobalRegionScheduler().execute(plugin, () -> {
+            if (!stopped) action.run();
+        });
+    }
+
     @Override void region(World world, int x, int z, Runnable action) {
         if (stopped) return;
         plugin.getServer().getRegionScheduler().execute(plugin, world, x >> 4, z >> 4, () -> {

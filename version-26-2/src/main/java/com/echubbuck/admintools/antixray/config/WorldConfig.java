@@ -34,14 +34,10 @@ public class WorldConfig {
     public WorldConfig(Identifier location, Toml defaultToml) {
         // Load default values
         this.loadValues(defaultToml);
-        Toml worldToml = dimensionTable(defaultToml, location.getPath());
-        // Overwrite default configurations with world specific configurations
-        if (worldToml != null) {
-            this.loadValues(worldToml);
-        } else {
-            this.loadValues(dimensionTable(defaultToml, "'" + location + "'"));
-            this.loadValues(dimensionTable(defaultToml, "\"" + location + "\""));
-        }
+        Toml exact = dimensionTable(defaultToml, "'" + location + "'");
+        if (exact == null) exact = dimensionTable(defaultToml, "\"" + location + "\"");
+        if (exact != null) loadValues(exact);
+        else if ("minecraft".equals(location.getNamespace())) loadValues(dimensionTable(defaultToml, location.getPath()));
     }
 
     private static Toml dimensionTable(Toml toml, String key) {

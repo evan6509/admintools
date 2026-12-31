@@ -2,7 +2,6 @@ package com.echubbuck.admintools.commands;
 
 import com.echubbuck.admintools.AdminToolsMod;
 import com.echubbuck.admintools.common.PermissionNodes;
-import com.echubbuck.admintools.common.ItemLedgerEntry;
 import com.echubbuck.admintools.common.ItemMovementEvent;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -13,7 +12,6 @@ import net.minecraft.network.chat.Component;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
-import java.util.List;
 import java.util.UUID;
 
 public class ItemTraceCommand {
@@ -39,23 +37,39 @@ public class ItemTraceCommand {
             return 0;
         }
         String uidStr = uid.toString();
-        ItemLedgerEntry entry = AdminToolsMod.getItemLedger().entry(uidStr);
-        if (entry == null) {
+        var ledger = AdminToolsMod.getItemLedger();
+        var server = source.getServer();
+        ledger.query(() -> ledger.trace(uidStr, page, PAGE_SIZE), trace -> server.execute(() -> {
+            if (AdminToolsMod.hasAccess(source, PermissionNodes.ITEMTRACE)) display(source, uidStr, page, trace);
+        }));
+        return 1;
+    }
+
+    private static int display(CommandSourceStack source, String uidStr, int page,
+                               com.echubbuck.admintools.common.ItemLedger.Trace trace) {
+        if (trace == null) {
+            source.sendFailure(Component.literal("History unavailable. Try again later."));
+            return 0;
+        }
+        var entry = trace.entry();
+        var history = trace.history();
+        if (entry == null && history.total() == 0 && trace.alerts() == 0) {
             source.sendFailure(Component.literal("No identity found for " + uidStr));
             return 0;
         }
 
         source.sendSuccess(() -> Component.literal("§6--- Item Trace: " + uidStr + " ---"), false);
-        source.sendSuccess(() -> Component.literal("§eItem: §f" + entry.itemId + " §7(" + entry.count + ")"), false);
-        source.sendSuccess(() -> Component.literal("§eCreated: §f" + FMT.format(new Date(entry.creationTime))), false);
-        source.sendSuccess(() -> Component.literal("§eSource: §f" + entry.creationSource + " §7by " + (entry.creatorName != null ? entry.creatorName : entry.creatorUuid)), false);
-        source.sendSuccess(() -> Component.literal("§eOwner: §f" + entry.currentOwner + " §7@" + (entry.currentLocation != null ? entry.currentLocation : "?")), false);
-        source.sendSuccess(() -> Component.literal("§eStatus: §f" + entry.status), false);
-        if (entry.parents != null && !entry.parents.isEmpty()) {
-            source.sendSuccess(() -> Component.literal("§eLineage parents: §f" + String.join(", ", entry.parents)), false);
+        if (entry == null) source.sendSuccess(() -> Component.literal("Archived history. Metadata unavailable."), false);
+        else {
+            source.sendSuccess(() -> Component.literal("§eItem: §f" + entry.itemId + " §7(" + entry.count + ")"), false);
+            source.sendSuccess(() -> Component.literal("§eCreated: §f" + FMT.format(new Date(entry.creationTime))), false);
+            source.sendSuccess(() -> Component.literal("§eSource: §f" + entry.creationSource + " §7by " + (entry.creatorName != null ? entry.creatorName : entry.creatorUuid)), false);
+            source.sendSuccess(() -> Component.literal("§eOwner: §f" + entry.currentOwner + " §7@" + (entry.currentLocation != null ? entry.currentLocation : "?")), false);
+            source.sendSuccess(() -> Component.literal("§eStatus: §f" + entry.status), false);
+            if (entry.parents != null && !entry.parents.isEmpty()) {
+                source.sendSuccess(() -> Component.literal("§eLineage parents: §f" + String.join(", ", entry.parents)), false);
+            }
         }
-
-        var history = AdminToolsMod.getItemLedger().eventPageByUid(uidStr, page, PAGE_SIZE);
         int pages = Math.max(1, (history.total() + PAGE_SIZE - 1) / PAGE_SIZE);
         final int requestedPage = page;
         source.sendSuccess(() -> Component.literal("§eMovement history: §7" + history.total()
@@ -65,7 +79,7 @@ public class ItemTraceCommand {
                     + " §7x" + e.count() + " " + (e.from() != null ? e.from() : "-") + " -> " + (e.to() != null ? e.to() : "-")), false);
         }
 
-        final int dupFinal = AdminToolsMod.getItemLedger().duplicateAlertCount(uidStr);
+        final int dupFinal = trace.alerts();
         source.sendSuccess(() -> Component.literal("§eDuplicate alerts: §f" + dupFinal), false);
         return 1;
     }

@@ -59,7 +59,7 @@ public class ChunkPacketInfo<T> {
     }
 
     public void setPalette(int chunkSectionIndex, Palette<T> palette) {
-        palettes[chunkSectionIndex] = palette;
+        palettes[chunkSectionIndex] = palette.copy();
     }
 
     public int getIndex(int chunkSectionIndex) {

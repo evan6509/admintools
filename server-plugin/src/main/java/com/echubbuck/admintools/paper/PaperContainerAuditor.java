@@ -1,6 +1,6 @@
 package com.echubbuck.admintools.paper;
 
-import com.google.gson.Gson;
+import com.echubbuck.admintools.common.AuditFiles;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
@@ -20,15 +20,10 @@ import org.bukkit.block.Barrel;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 
-import java.io.BufferedReader;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.text.SimpleDateFormat;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Date;
-import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -44,8 +39,8 @@ public final class PaperContainerAuditor implements Listener {
 
     PaperContainerAuditor(PaperAdminToolsPlugin plugin) { this.plugin = plugin; }
 
-    private final Gson gson = new Gson();
     private final Map<String, Session> sessions = new HashMap<>();
+    private final Map<UUID, String> viewers = new HashMap<>();
     private boolean enabled = true;
 
     public synchronized void setEnabled(boolean enabled) {
@@ -55,10 +50,12 @@ public final class PaperContainerAuditor implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public synchronized void onOpen(InventoryOpenEvent event) {
-        if (!enabled || !(event.getPlayer() instanceof Player owner) || !plugin.platform().owns(owner)) return;
+        if (event.isCancelled() || !enabled || !(event.getPlayer() instanceof Player owner) || !plugin.platform().owns(owner)) return;
         ContainerAddress address = address(event.getInventory());
         if (address == null) return;
         HumanEntity player = event.getPlayer();
+        detach(player.getUniqueId());
+        viewers.put(player.getUniqueId(), address.id());
         Session session = sessions.get(address.id());
         if (session == null) {
             Map<UUID, String> participants = new LinkedHashMap<>();
@@ -75,18 +72,31 @@ public final class PaperContainerAuditor implements Listener {
 
     @EventHandler
     public synchronized void onClose(InventoryCloseEvent event) {
+        Session ended = detach(event.getPlayer().getUniqueId());
+        if (ended == null) return;
         if (!(event.getPlayer() instanceof Player owner) || !plugin.platform().owns(owner)) return;
-        ContainerAddress address = address(event.getInventory());
-        if (address == null) return;
-        Session session = sessions.get(address.id());
-        if (session == null) return;
-        session.active().remove(event.getPlayer().getUniqueId());
-        if (session.active().isEmpty()) finish(sessions.remove(address.id()), snapshot(event.getInventory()));
+        if (!ended.address().equals(address(event.getInventory()))) return;
+        finish(ended, snapshot(event.getInventory()));
+    }
+
+    @EventHandler
+    public synchronized void onQuit(org.bukkit.event.player.PlayerQuitEvent event) {
+        detach(event.getPlayer().getUniqueId());
+    }
+
+    // Release bookkeeping before any potentially unsafe world reads.
+    private Session detach(UUID player) {
+        String key = viewers.remove(player);
+        Session session = sessions.get(key);
+        if (session == null) return null;
+        session.active().remove(player);
+        return session.active().isEmpty() ? sessions.remove(key) : null;
     }
 
     public synchronized void close() {
         // No live inventory can be dereferenced by a global disable or reload.
         sessions.clear();
+        viewers.clear();
     }
 
     public boolean trace(CommandSender sender, String[] args) {
@@ -108,25 +118,28 @@ public final class PaperContainerAuditor implements Listener {
                 || y < world.getMinHeight() || y >= world.getMaxHeight()) return fail(sender, "Outside world bounds.");
         var platform = plugin.platform();
         platform.region(world, x, z, () -> {
-            List<String> lines = lookup(world, x, y, z);
-            if (sender instanceof Player player) {
-                platform.player(player, () -> {
-                    if (plugin.permissions().canUse(player, PermissionNodes.CONTAINERTRACE)) {
-                        lines.forEach(player::sendMessage);
-                    }
-                }, () -> {});
-            } else lines.forEach(sender::sendMessage);
+            if (!platform.owns(world, x, z) || !world.isChunkLoaded(x >> 4, z >> 4)) {
+                deliver(sender, List.of("Container region unavailable or unloaded."));
+                return;
+            }
+            Inventory inventory = inventoryAt(world, x, y, z);
+            ContainerAddress address = inventory != null ? address(inventory) : null;
+            if (address == null) deliver(sender, List.of("No supported container exists there."));
+            else plugin.ledger().query(() -> lookup(address), lines -> deliver(sender, lines));
         });
         return true;
     }
 
-    private List<String> lookup(World world, int x, int y, int z) {
-        if (!plugin.platform().owns(world, x, z) || !world.isChunkLoaded(x >> 4, z >> 4)) {
-            return List.of("Container region unavailable or unloaded.");
-        }
-        Inventory inventory = inventoryAt(world, x, y, z);
-        ContainerAddress address = inventory != null ? address(inventory) : null;
-        if (address == null) return List.of("No supported container exists there.");
+    private void deliver(CommandSender sender, List<String> lines) {
+        plugin.platform().reply(sender, () -> {
+            if (plugin.permissions().canUse(sender, PermissionNodes.CONTAINERTRACE)) {
+                if (lines == null) sender.sendMessage("History unavailable. Try again later.");
+                else lines.forEach(sender::sendMessage);
+            }
+        });
+    }
+
+    private List<String> lookup(ContainerAddress address) {
         List<AuditEvent> events = read(address, 10);
         List<String> lines = new ArrayList<>();
         lines.add("--- Container Trace: " + address.display() + " ---");
@@ -155,35 +168,14 @@ public final class PaperContainerAuditor implements Listener {
                 added, removed);
         Path path = logPath(session.address());
         try {
-            Files.createDirectories(path.getParent());
-            Files.writeString(path, gson.toJson(event) + System.lineSeparator(),
-                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            AuditFiles.append(path, event);
         } catch (Exception exception) {
             System.err.println("[AdminTools] Container audit write failed: " + exception.getMessage());
         }
     }
 
-    private synchronized List<AuditEvent> read(ContainerAddress address, int limit) {
-        Path path = logPath(address);
-        if (!Files.exists(path)) return List.of();
-        Deque<AuditEvent> events = new ArrayDeque<>();
-        try (BufferedReader reader = Files.newBufferedReader(path)) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                try {
-                    AuditEvent event = gson.fromJson(line, AuditEvent.class);
-                    if (event != null) {
-                        events.addLast(event);
-                        if (events.size() > limit) events.removeFirst();
-                    }
-                } catch (Exception ignored) {
-                    // Preserve earlier valid lines after a truncated final write.
-                }
-            }
-        } catch (Exception exception) {
-            System.err.println("[AdminTools] Container audit read failed: " + exception.getMessage());
-        }
-        return new ArrayList<>(events);
+    private List<AuditEvent> read(ContainerAddress address, int limit) {
+        return AuditFiles.recent(logPath(address), AuditEvent.class, limit);
     }
 
     private static Map<String, Integer> snapshot(Inventory inventory) {

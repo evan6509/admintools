@@ -196,8 +196,45 @@ public class AntiXrayGameTests {
             broken.setBits(0, 4);
             broken.setPresetValues(0, new BlockState[]{STONE});
             broken.run();
+            helper.assertTrue(((IPacket) (Object) packet).isAntixray$ready(), "failed worker stalled queue");
+            ((com.echubbuck.admintools.antixray.interfaces.IChunkPacket) (Object) packet).antixray$setReady(false);
+            var rejected = new ChunkPacketInfoAntiXray(packet, chunk, controller);
+            rejected.dispatch(task -> { throw new java.util.concurrent.RejectedExecutionException(); }, rejected);
             helper.assertTrue(((IPacket) (Object) packet).isAntixray$ready(), "a failed packet was never released");
         });
+        helper.succeed();
+    }
+
+    @GameTest
+    public void exactDimensionAndOwnerCommands(GameTestHelper helper) {
+        var toml = new Toml().read("[overworld]\nupdateRadius = 1\n['example:overworld']\nupdateRadius = 4");
+        helper.assertTrue(new WorldConfig(net.minecraft.resources.Identifier.parse("example:overworld"), toml).updateRadius == 4
+                && new WorldConfig(net.minecraft.resources.Identifier.parse("other:overworld"), toml).updateRadius == 2,
+                "vanilla alias masked custom dimension");
+        var player = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+        var server = helper.getLevel().getServer();
+        var players = server.getPlayerList();
+        var id = new NameAndId(player.getGameProfile());
+        var dispatcher = new com.mojang.brigadier.CommandDispatcher<net.minecraft.commands.CommandSourceStack>();
+        com.echubbuck.admintools.commands.AdminAccessCommand.register(dispatcher);
+        com.echubbuck.admintools.commands.AdminToolsCommand.register(dispatcher);
+        com.echubbuck.admintools.commands.InvSeeCommand.register(dispatcher);
+        try {
+            for (var level : List.of(LevelBasedPermissionSet.GAMEMASTER, LevelBasedPermissionSet.ADMIN,
+                    LevelBasedPermissionSet.OWNER)) {
+                players.op(id, Optional.of(level), Optional.empty());
+                boolean owner = level == LevelBasedPermissionSet.OWNER;
+                helper.assertTrue(com.echubbuck.admintools.identity.ItemDuplicateDetector.shouldNotify(player) == owner,
+                        "wrong duplicate notification level");
+                for (String node : List.of("adminaccess", "admintools", "invsee"))
+                    helper.assertTrue(dispatcher.getRoot().getChild(node).canUse(player.createCommandSourceStack()) == owner,
+                            "wrong command access for " + level);
+            }
+        } finally { players.deop(id); }
+        AdminToolsMod.getPermissionManager().grant(player.getUUID(), "admintools.invsee");
+        helper.assertTrue(dispatcher.getRoot().getChild("invsee").canUse(player.createCommandSourceStack())
+                && !dispatcher.getRoot().getChild("adminaccess").canUse(player.createCommandSourceStack()),
+                "viewer grant exceeded its scope");
         helper.succeed();
     }
 
@@ -225,11 +262,18 @@ public class AntiXrayGameTests {
     /** Runs with and without the engine: chunks must reach a joined player in complete, ordered batches. */
     @GameTest(maxTicks = 200)
     public void joinedPlayerReceivesOrderedChunkBatches(GameTestHelper helper) {
+        // The test server runs unpaced. Prepare the mock login area in the
+        // disposable level before measuring delivery, including the adjacent faces.
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) helper.getLevel().getChunk(x, z);
+        }
         ServerPlayer player = helper.makeMockServerPlayerInLevel();
         Connection connection = field(ServerCommonPacketListenerImpl.class, player.connection, "connection");
         EmbeddedChannel channel = field(Connection.class, connection, "channel");
         List<Object> sent = new ArrayList<>();
         helper.onEachTick(() -> {
+            // Give the real asynchronous chunk and lighting workers CPU time between polls.
+            java.util.concurrent.locks.LockSupport.parkNanos(5_000_000L);
             connection.tick();
             channel.runPendingTasks();
             for (Object message; (message = channel.readOutbound()) != null; ) sent.add(message);

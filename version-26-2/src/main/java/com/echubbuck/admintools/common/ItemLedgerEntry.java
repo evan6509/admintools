@@ -7,7 +7,7 @@ import java.util.UUID;
 public class ItemLedgerEntry {
     public String uid;
     public String itemId;
-    public int count;
+    public int count = -1;
     public long creationTime;
     public String creationSource;
     public String creatorUuid;
@@ -19,6 +19,21 @@ public class ItemLedgerEntry {
     public long lastSeen;
 
     public ItemLedgerEntry() {}
+
+    public ItemLedgerEntry(ItemLedgerEntry other) {
+        uid = other.uid;
+        itemId = other.itemId;
+        count = other.count;
+        creationTime = other.creationTime;
+        creationSource = other.creationSource;
+        creatorUuid = other.creatorUuid;
+        creatorName = other.creatorName;
+        currentOwner = other.currentOwner;
+        currentLocation = other.currentLocation;
+        parents = new ArrayList<>(other.parents);
+        status = other.status;
+        lastSeen = other.lastSeen;
+    }
 
     public ItemLedgerEntry(ItemIdentity identity, String itemId, int count, String owner, String location) {
         this.uid = identity.uidString();

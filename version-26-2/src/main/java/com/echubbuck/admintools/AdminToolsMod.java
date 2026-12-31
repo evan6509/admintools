@@ -11,7 +11,6 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 
 public class AdminToolsMod implements ModInitializer {
@@ -67,12 +66,10 @@ public class AdminToolsMod implements ModInitializer {
     private void registerEvents() {
         ServerTickEvents.START_SERVER_TICK.register(itemMovementTracker::onServerTick);
 
-        PlayerBlockBreakEvents.BEFORE.register((world, player, pos, state, blockEntity) -> {
-            if (player != null) {
-                // Mark before drops are spawned; AFTER is too late for some blocks.
-                itemEventSink.onBreak(player);
-            }
-            return true;
+        // Entity addition is authoritative. A nearby block break is not proof of provenance.
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> {
+            if (entity instanceof net.minecraft.world.entity.item.ItemEntity item)
+                itemEventSink.onItemEntitySpawn(item.getItem());
         });
 
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
@@ -87,7 +84,6 @@ public class AdminToolsMod implements ModInitializer {
             if (player != null) {
                 containerAuditTracker.forgetPlayer(player.getUUID());
                 itemMovementTracker.forgetPlayer(player.getUUID());
-                itemEventSink.forgetPlayer(player.getUUID());
             }
         });
 
@@ -97,11 +93,6 @@ public class AdminToolsMod implements ModInitializer {
             itemLedger.close();
         });
 
-        PlayerBlockBreakEvents.CANCELED.register((world, player, pos, state, blockEntity) -> {
-            if (player != null) {
-                itemEventSink.forgetPlayer(player.getUUID());
-            }
-        });
     }
 
     public static PermissionManager getPermissionManager() { return permissionManager; }

@@ -1,6 +1,6 @@
 package com.echubbuck.admintools.antixray.mixin;
 
-import com.google.common.collect.Queues;
+import com.echubbuck.admintools.antixray.util.ActionReadiness;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import io.netty.channel.Channel;
@@ -13,14 +13,13 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
 import java.util.Queue;
-import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 @Mixin(Connection.class)
 public abstract class ConnectionMixin {
 
     @Unique
-    private final Queue<BooleanSupplier> antiXray$isActionReady = Queues.newConcurrentLinkedQueue();
+    private final ActionReadiness antiXray$readiness = new ActionReadiness();
     @Shadow
     private Channel channel;
     @Shadow
@@ -36,14 +35,9 @@ public abstract class ConnectionMixin {
      */
     @Overwrite
     private void flushQueue() {
-        assert pendingActions.size() == antiXray$isActionReady.size();
-        if (this.channel != null && this.channel.isOpen()) {
-            synchronized (this.pendingActions) {
-                while (!this.antiXray$isActionReady.isEmpty() && (this.antiXray$isActionReady.peek().getAsBoolean())) {
-                    pendingActions.poll().accept((Connection) (Object) this);
-                    antiXray$isActionReady.poll();
-                }
-            }
+        if (this.channel == null || !this.channel.isOpen()) return;
+        synchronized (pendingActions) {
+            antiXray$readiness.flush(pendingActions, (Connection) (Object) this);
         }
     }
 
@@ -55,12 +49,12 @@ public abstract class ConnectionMixin {
         )
     )
     public void redirectSendPacket(Connection instance, Packet<?> packet, ChannelFutureListener listener, boolean flush) {
-        if (this.antiXray$isActionReady.isEmpty() && Util.isReady(packet)) {
-            this.sendPacket(packet, listener, flush);
-        } else {
-            synchronized (this.pendingActions) {
-                pendingActions.add(connection -> this.sendPacket(packet, listener, flush));
-                antiXray$isActionReady.add(() -> Util.isReady(packet));
+        synchronized (pendingActions) {
+            if (antiXray$readiness.idle() && Util.isReady(packet)) {
+                sendPacket(packet, listener, flush);
+            } else {
+                pendingActions.add(connection -> sendPacket(packet, listener, flush));
+                antiXray$readiness.add(() -> Util.isReady(packet));
             }
         }
     }
@@ -74,8 +68,9 @@ public abstract class ConnectionMixin {
     )
     public <E> boolean addToActionReadyQueue(Queue<E> instance, E e, Operation<Boolean> original, Packet<?> packet) {
         synchronized (this.pendingActions) {
-            antiXray$isActionReady.add(() -> Util.isReady(packet));
-            return original.call(instance, e);
+            boolean added = original.call(instance, e);
+            if (added) antiXray$readiness.add(() -> Util.isReady(packet));
+            return added;
         }
     }
 
@@ -88,8 +83,9 @@ public abstract class ConnectionMixin {
     )
     public <E> boolean addToActionReadyQueue(Queue<E> instance, E e, Operation<Boolean> original) {
         synchronized (this.pendingActions) {
-            antiXray$isActionReady.add(() -> true);
-            return original.call(instance, e);
+            boolean added = original.call(instance, e);
+            if (added) antiXray$readiness.add(() -> true);
+            return added;
         }
     }
 

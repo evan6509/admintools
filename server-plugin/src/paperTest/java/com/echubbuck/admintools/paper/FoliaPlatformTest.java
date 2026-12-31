@@ -80,6 +80,35 @@ class FoliaPlatformTest {
         verify(target, never()).getInventory();
     }
 
+    @Test void lostOwnershipReleasesViewerWithoutReadingInventory() throws Exception {
+        var world = mock(World.class);
+        when(world.getName()).thenReturn("test");
+        when(server.isOwnedByCurrentRegion(world, 0, 0, 1)).thenReturn(true);
+        var auditor = new PaperContainerAuditor(plugin);
+        var storage = PaperTestSupport.inventory(org.bukkit.inventory.Inventory.class, 27);
+        when(storage.getHolder()).thenReturn(mock(org.bukkit.block.Barrel.class));
+        when(storage.getLocation()).thenReturn(new org.bukkit.Location(world, 1, 2, 3));
+        var view = mock(org.bukkit.inventory.InventoryView.class);
+        when(view.getPlayer()).thenReturn(admin);
+        when(view.getTopInventory()).thenReturn(storage);
+        var sessions = PaperContainerAuditor.class.getDeclaredField("sessions");
+        sessions.setAccessible(true);
+        var active = (java.util.Map<?, ?>) sessions.get(auditor);
+        auditor.onOpen(new org.bukkit.event.inventory.InventoryOpenEvent(view));
+        org.junit.jupiter.api.Assertions.assertEquals(1, active.size());
+        when(server.isOwnedByCurrentRegion(admin)).thenReturn(false);
+        clearInvocations(storage);
+        auditor.onClose(new org.bukkit.event.inventory.InventoryCloseEvent(view));
+        verifyNoInteractions(storage);
+        org.junit.jupiter.api.Assertions.assertTrue(active.isEmpty());
+        when(server.isOwnedByCurrentRegion(admin)).thenReturn(true);
+        auditor.onOpen(new org.bukkit.event.inventory.InventoryOpenEvent(view));
+        var quit = mock(org.bukkit.event.player.PlayerQuitEvent.class);
+        when(quit.getPlayer()).thenReturn(admin);
+        auditor.onQuit(quit);
+        org.junit.jupiter.api.Assertions.assertTrue(active.isEmpty());
+    }
+
     @Test void regionLookupUsesChunkCoordinatesAndRejectsUnownedOrStoppedReads() {
         var world = mock(World.class);
         var regions = mock(RegionScheduler.class);

@@ -23,7 +23,9 @@ dependencies {
 def fabricCommon = project(":version-26-2").file("src/main/java/com/echubbuck/admintools/common")
 def sharedCommonSources = [
         "ActionLogger.java",
+        "AuditFiles.java",
         "ConfigManager.java",
+        "GrantStore.java",
         "ItemAction.java",
         "ItemIdentity.java",
         "ItemLedger.java",

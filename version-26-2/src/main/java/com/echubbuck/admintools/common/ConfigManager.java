@@ -19,7 +19,7 @@ public class ConfigManager {
     public ConfigManager(Path configPath) {
         this.configPath = configPath;
         config = defaultConfig();
-        load();
+        if (!load()) throw new IllegalStateException("Invalid configuration: " + configPath);
     }
 
     public boolean load() {
@@ -29,7 +29,18 @@ public class ConfigManager {
                 JsonObject loaded = gson.fromJson(content, JsonObject.class);
                 if (loaded == null) throw new JsonParseException("configuration root must be an object");
                 JsonObject merged = defaultConfig();
-                loaded.entrySet().forEach(entry -> merged.add(entry.getKey(), entry.getValue()));
+                for (var entry : loaded.entrySet()) {
+                    String key = entry.getKey();
+                    JsonElement value = entry.getValue();
+                    if (merged.has(key)) {
+                        JsonPrimitive primitive = value.getAsJsonPrimitive();
+                        if (key.equals("ledger_max_entries")) {
+                            if (!primitive.isNumber() || primitive.getAsBigDecimal().intValueExact() < 100)
+                                throw new JsonParseException(key + " must be an integer >= 100");
+                        } else if (!primitive.isBoolean()) throw new JsonParseException(key + " must be boolean");
+                    }
+                    merged.add(key, value);
+                }
                 config = merged;
             } else {
                 save();

@@ -1,11 +1,7 @@
 package com.echubbuck.admintools.common;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.reflect.TypeToken;
 
-import java.io.BufferedWriter;
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.lang.reflect.Type;
 import java.nio.file.Files;
@@ -17,7 +13,6 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 public class ItemLedger {
     private static final Path CONFIG_PATH = Path.of("config", "admintools", "item_ledger.json");
@@ -33,17 +28,16 @@ public class ItemLedger {
     private final Path configPath;
     private final Path eventLog;
     private final Path duplicateLog;
-    private final Gson gson = new GsonBuilder().setPrettyPrinting().create();
-    /** Compact Gson for line-oriented logs; pretty output would break the JSONL format. */
-    private final Gson jsonlGson = new Gson();
-    private final Map<String, ItemLedgerEntry> entries = new ConcurrentHashMap<>();
+    private final Map<String, ItemLedgerEntry> entries = new java.util.LinkedHashMap<>(128, .75f, true);
+    private final Map<String, String> locations = new java.util.HashMap<>();
+    private final Path cold;
+    private final AuditFiles.History history;
+    private final AuditFiles.History duplicates;
+    private final Set<String> promoted = new java.util.HashSet<>();
     private final Deque<ItemMovementEvent> recentEvents = new ArrayDeque<>();
     private final List<ItemMovementEvent> duplicateAlerts = new ArrayList<>();
     private volatile boolean dirty = false;
     private volatile int maxEntries = DEFAULT_MAX_ENTRIES;
-
-    private BufferedWriter eventWriter;
-    private BufferedWriter duplicateWriter;
 
     public ItemLedger() {
         this(CONFIG_PATH, EVENT_LOG, DUPLICATE_LOG);
@@ -52,6 +46,9 @@ public class ItemLedger {
     /** Test hook: redirect persistence to custom paths. */
     public ItemLedger(Path configPath, Path eventLog, Path duplicateLog) {
         this.configPath = configPath;
+        cold = configPath.resolveSibling(configPath.getFileName() + ".cold");
+        history = new AuditFiles.History(eventLog);
+        duplicates = new AuditFiles.History(duplicateLog);
         this.eventLog = eventLog;
         this.duplicateLog = duplicateLog;
         try {
@@ -65,40 +62,77 @@ public class ItemLedger {
 
     // --- Identity registration ---
 
-    public void registerIdentity(ItemIdentity identity, String itemId, int count, String owner, String location) {
-        entries.put(identity.uidString(), new ItemLedgerEntry(identity, itemId, count, owner, location));
+    public synchronized void registerIdentity(ItemIdentity identity, String itemId, int count, String owner, String location) {
+        var value = new ItemLedgerEntry(identity, itemId, count, owner, location);
+        entries.put(identity.uidString(), value);
+        index(value);
         dirty = true;
     }
 
-    public ItemLedgerEntry entry(String uid) {
-        return entries.get(uid);
+    private void index(ItemLedgerEntry entry) {
+        if (entry.currentLocation != null && entry.currentLocation.startsWith("paper:player:"))
+            locations.put(entry.currentLocation, entry.uid);
     }
 
-    public boolean has(String uid) {
-        return entries.containsKey(uid);
+    public synchronized String recoverAtLocation(String location, String item) {
+        String uid = locations.get(location);
+        if (uid == null) return null;
+        var value = entry(uid);
+        return value != null && location.equals(value.currentLocation) && item.equals(value.itemId)
+                && "ACTIVE".equals(value.status) ? uid : null;
     }
 
-    public void updateCount(String uid, int count) {
-        ItemLedgerEntry e = entries.get(uid);
-        if (e != null) {
+    private Path coldPath(String uid) {
+        String key = java.util.UUID.fromString(uid).toString();
+        return cold.resolve(key.substring(0, 2)).resolve(key + ".json");
+    }
+
+    public synchronized ItemLedgerEntry entry(String uid) {
+        ItemLedgerEntry value = entries.get(uid);
+        if (value != null || !Files.exists(cold)) return value;
+        Path path = coldPath(uid);
+        if (Files.notExists(path)) return null;
+        value = readCold(path);
+        entries.put(uid, value);
+        promoted.add(uid);
+        return value;
+    }
+
+    public synchronized ItemLedgerEntry metadata(String uid) {
+        var value = entries.get(uid);
+        if (value != null) return new ItemLedgerEntry(value);
+        Path path = coldPath(uid);
+        return Files.exists(path) ? readCold(path) : null;
+    }
+
+    public synchronized boolean has(String uid) {
+        return entries.containsKey(uid) || Files.exists(cold) && Files.exists(coldPath(uid));
+    }
+
+    public synchronized void updateCount(String uid, int count) {
+        ItemLedgerEntry e = entry(uid);
+        if (e != null && e.count != count) {
             e.count = count;
             e.lastSeen = System.currentTimeMillis();
             dirty = true;
         }
     }
 
-    public void setOwnerLocation(String uid, String owner, String location) {
-        ItemLedgerEntry e = entries.get(uid);
-        if (e != null) {
+    public synchronized void setOwnerLocation(String uid, String owner, String location) {
+        ItemLedgerEntry e = entry(uid);
+        if (e != null && (!java.util.Objects.equals(owner, e.currentOwner)
+                || !java.util.Objects.equals(location, e.currentLocation))) {
+            locations.remove(e.currentLocation, uid);
             e.currentOwner = owner;
             e.currentLocation = location;
+            index(e);
             e.lastSeen = System.currentTimeMillis();
             dirty = true;
         }
     }
 
-    public void setStatus(String uid, String status) {
-        ItemLedgerEntry e = entries.get(uid);
+    public synchronized void setStatus(String uid, String status) {
+        ItemLedgerEntry e = entry(uid);
         if (e != null) {
             e.status = status;
             e.lastSeen = System.currentTimeMillis();
@@ -106,23 +140,23 @@ public class ItemLedger {
         }
     }
 
-    public void addParent(String uid, String parentUid) {
-        ItemLedgerEntry e = entries.get(uid);
+    public synchronized void addParent(String uid, String parentUid) {
+        ItemLedgerEntry e = entry(uid);
         if (e != null && !e.parents.contains(parentUid)) {
             e.parents.add(parentUid);
             dirty = true;
         }
     }
 
-    public void setCreatorName(String uid, String creatorName) {
-        ItemLedgerEntry e = entries.get(uid);
+    public synchronized void setCreatorName(String uid, String creatorName) {
+        ItemLedgerEntry e = entry(uid);
         if (e != null) {
             e.creatorName = creatorName;
             dirty = true;
         }
     }
 
-    public void setMaxEntries(int maxEntries) {
+    public synchronized void setMaxEntries(int maxEntries) {
         this.maxEntries = Math.max(100, maxEntries);
     }
 
@@ -146,8 +180,10 @@ public class ItemLedger {
 
     // --- Queries ---
 
-    public List<ItemLedgerEntry> allEntries() {
-        return new ArrayList<>(entries.values());
+    public synchronized List<ItemLedgerEntry> allEntries() {
+        var all = new java.util.HashMap<>(entries);
+        forEachCold(e -> all.putIfAbsent(e.uid, e));
+        return new ArrayList<>(all.values());
     }
 
     public List<ItemMovementEvent> recent(int n) {
@@ -174,68 +210,11 @@ public class ItemLedger {
 
     /** Reads one newest-first page from the durable JSONL event history. */
     public EventPage eventPageByUid(String uid, int page, int pageSize) {
-        int safePage = Math.max(1, page);
-        int safePageSize = Math.clamp(pageSize, 1, 1000);
-        int[] count = {0};
-        forEachEventByUid(uid, event -> { if (count[0] < Integer.MAX_VALUE) count[0]++; });
-        int total = count[0];
-        long end = (long) total - (long) (safePage - 1) * safePageSize;
-        if (end <= 0) return new EventPage(List.of(), total);
-        long start = Math.max(0, end - safePageSize);
-        List<ItemMovementEvent> events = new ArrayList<>(safePageSize);
-        long[] index = {0};
-        // Count first, then retain only the requested page, regardless of its depth.
-        forEachEventByUid(uid, event -> {
-            long ordinal = index[0]++;
-            if (ordinal >= start && ordinal < end) events.add(event);
-        });
-        java.util.Collections.reverse(events);
-        return new EventPage(events, total);
-    }
-
-    private void forEachEventByUid(String uid, java.util.function.Consumer<ItemMovementEvent> consumer) {
-        if (!Files.exists(eventLog)) {
-            eventsByUid(uid).forEach(consumer);
-            return;
-        }
-        try (BufferedReader reader = Files.newBufferedReader(eventLog)) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (line.isBlank()) continue;
-                try {
-                    ItemMovementEvent event = jsonlGson.fromJson(line, ItemMovementEvent.class);
-                    if (event != null && uid.equals(event.uid())) consumer.accept(event);
-                } catch (com.google.gson.JsonParseException | IllegalStateException ignored) {
-                    // Preserve readable history after malformed or truncated lines.
-                }
-            }
-        } catch (IOException e) {
-            System.err.println("[AdminTools] Failed to read item history: " + e.getMessage());
-        }
+        return history.page(uid, Math.max(1, page), Math.clamp(pageSize, 1, 1000));
     }
 
     public int duplicateAlertCount(String uid) {
-        if (!Files.exists(duplicateLog)) {
-            int count = 0;
-            for (ItemMovementEvent event : duplicateAlerts()) if (uid.equals(event.uid())) count++;
-            return count;
-        }
-        int count = 0;
-        try (BufferedReader reader = Files.newBufferedReader(duplicateLog)) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (line.isBlank()) continue;
-                try {
-                    ItemMovementEvent event = jsonlGson.fromJson(line, ItemMovementEvent.class);
-                    if (event != null && uid.equals(event.uid())) count++;
-                } catch (Exception ignored) {
-                    // Continue past a malformed final line.
-                }
-            }
-        } catch (IOException e) {
-            System.err.println("[AdminTools] Failed to read duplicate history: " + e.getMessage());
-        }
-        return count;
+        return duplicates.page(uid, 1, 0).total();
     }
 
     public record EventPage(List<ItemMovementEvent> events, int total) {}
@@ -258,111 +237,121 @@ public class ItemLedger {
 
     // --- Persistence ---
 
-    public void saveIfDirty() {
-        if (dirty) save();
+    public synchronized boolean saveIfDirty() {
+        return !dirty && entries.size() <= maxEntries || save();
     }
 
-    public void save() {
-        pruneIfNeeded();
-        dirty = false;
+    public synchronized boolean save() {
         try {
-            Files.createDirectories(configPath.getParent());
-            Path temporary = configPath.resolveSibling(configPath.getFileName() + ".tmp");
-            Files.writeString(temporary, gson.toJson(entries));
-            try {
-                Files.move(temporary, configPath, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-                Files.move(temporary, configPath, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            var snapshot = new java.util.LinkedHashMap<String, ItemLedgerEntry>();
+            entries.forEach((key, value) -> snapshot.put(key, new ItemLedgerEntry(value)));
+            // Evict terminal entries first. Persist live overflow by canonical UID before
+            // replacing the checkpoint, so a failed spill cannot lose a live identity.
+            var candidates = new ArrayList<>(snapshot.values());
+            candidates.sort(Comparator.comparing(e -> !TERMINAL_STATUSES.contains(e.status)));
+            for (var entry : candidates) {
+                if (snapshot.size() <= maxEntries) break;
+                if (!TERMINAL_STATUSES.contains(entry.status)) {
+                    AuditFiles.save(coldPath(entry.uid), entry);
+                    promoted.remove(entry.uid);
+                }
+                snapshot.remove(entry.uid);
             }
-        } catch (IOException e) {
-            System.err.println("[AdminTools] Failed to save item ledger: " + e.getMessage());
+            AuditFiles.save(configPath, snapshot);
+            for (String uid : promoted) Files.deleteIfExists(coldPath(uid));
+            promoted.clear();
+            entries.keySet().retainAll(snapshot.keySet());
+            for (var entry : candidates) {
+                if (!snapshot.containsKey(entry.uid) && TERMINAL_STATUSES.contains(entry.status))
+                    locations.remove(entry.currentLocation, entry.uid);
+            }
+            dirty = false;
+            return true;
+        } catch (IOException | com.google.gson.JsonIOException failure) {
+            System.err.println("[AdminTools] Failed to save ledger: " + failure);
             dirty = true;
+            return false;
         }
     }
 
-    /** Releases the append-log file handles; call on server stop. */
-    public void close() {
+    public String generation() {
         try {
-            synchronized (this) {
-                if (eventWriter != null) eventWriter.close();
-                if (duplicateWriter != null) duplicateWriter.close();
-                eventWriter = null;
-                duplicateWriter = null;
-            }
-        } catch (IOException e) {
-            System.err.println("[AdminTools] Failed to close ledger logs: " + e.getMessage());
+            return Files.notExists(configPath) ? "none" :
+                    Files.getLastModifiedTime(configPath) + "-" + Files.size(configPath);
+        } catch (IOException failure) { throw new java.io.UncheckedIOException(failure); }
+    }
+
+    private final java.util.concurrent.ThreadPoolExecutor readers = new java.util.concurrent.ThreadPoolExecutor(
+            1, 1, 30, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.ArrayBlockingQueue<>(64),
+            Thread.ofPlatform().daemon().name("AdminTools-history").factory());
+
+    public <T> void query(java.util.function.Supplier<T> read, java.util.function.Consumer<T> deliver) {
+        try {
+            readers.execute(() -> {
+                T value = null;
+                try { value = read.get(); }
+                catch (RuntimeException failure) { System.err.println("[AdminTools] History read failed: " + failure); }
+                if (!readers.isShutdown()) deliver.accept(value);
+            });
+        } catch (java.util.concurrent.RejectedExecutionException busy) {
+            deliver.accept(null);
         }
     }
 
-    /**
-     * Caps the ledger at {@code maxEntries} so memory and the snapshot file stay
-     * bounded when possible. Only terminal entries are safe to evict: deleting an
-     * active entry would leave a tagged in-world stack permanently untraceable.
-     */
-    private void pruneIfNeeded() {
-        int over = entries.size() - maxEntries;
-        if (over <= 0) return;
-        List<ItemLedgerEntry> all = new ArrayList<>(entries.values());
-        List<ItemLedgerEntry> terminal = new ArrayList<>();
-        for (ItemLedgerEntry e : all) {
-            if (TERMINAL_STATUSES.contains(e.status)) terminal.add(e);
-        }
-        Comparator<ItemLedgerEntry> oldestFirst = Comparator.comparingLong(e -> e.lastSeen);
-        terminal.sort(oldestFirst);
-        int removed = 0;
-        for (ItemLedgerEntry e : terminal) {
-            if (removed >= over) break;
-            entries.remove(e.uid);
-            removed++;
-        }
-        if (removed > 0) {
-            System.out.println("[AdminTools] Pruned " + removed + " ledger entries (cap " + maxEntries + ")");
-        }
-        if (entries.size() > maxEntries) {
-            System.err.println("[AdminTools] Ledger has " + entries.size() + " active entries, above soft cap "
-                    + maxEntries + "; active identities were preserved");
-        }
+    public record Trace(ItemLedgerEntry entry, EventPage history, int alerts) {}
+
+    public Trace trace(String uid, int page, int pageSize) {
+        return new Trace(metadata(uid), eventPageByUid(uid, page, pageSize), duplicateAlertCount(uid));
+    }
+
+    public void close() { readers.shutdownNow(); }
+
+    private static void validate(String uid, ItemLedgerEntry value) {
+        if (value == null || !uid.equals(value.uid) || !uid.equals(value.uidUUID().toString())
+                || value.itemId == null || value.itemId.isBlank() || value.count < 0
+                || value.creationTime <= 0 || value.creationSource == null || value.lastSeen <= 0
+                || value.parents == null || value.parents.stream().anyMatch(java.util.Objects::isNull)
+                || !("ACTIVE".equals(value.status) || TERMINAL_STATUSES.contains(value.status)))
+            throw new IllegalArgumentException("Invalid identity " + uid);
+    }
+
+    private ItemLedgerEntry readCold(Path path) {
+        try (var reader = Files.newBufferedReader(path)) {
+            var entry = AuditFiles.JSON.fromJson(reader, ItemLedgerEntry.class);
+            validate(entry.uid, entry);
+            if (!coldPath(entry.uid).equals(path)) throw new IOException("Wrong cold identity");
+            return entry;
+        } catch (Exception failure) { throw AuditFiles.invalid(path, failure); }
+    }
+
+    private void forEachCold(java.util.function.Consumer<ItemLedgerEntry> action) {
+        if (Files.notExists(cold)) return;
+        try (var files = Files.walk(cold)) {
+            files.filter(p -> p.toString().endsWith(".json")).forEach(p -> action.accept(readCold(p)));
+        } catch (IOException failure) { throw AuditFiles.invalid(cold, failure); }
     }
 
     private void load() {
-        try {
-            if (Files.exists(configPath)) {
-                String json = Files.readString(configPath);
-                Type type = new TypeToken<Map<String, ItemLedgerEntry>>() {}.getType();
-                Map<String, ItemLedgerEntry> loaded = gson.fromJson(json, type);
-                if (loaded != null) {
-                    entries.clear();
-                    entries.putAll(loaded);
-                }
-            }
-        } catch (Exception e) {
-            System.err.println("[AdminTools] Failed to load item ledger: " + e.getMessage());
+        forEachCold(this::index);
+        if (Files.notExists(configPath)) {
+            if (Files.exists(configPath.resolveSibling(configPath.getFileName() + ".bak")))
+                throw new IllegalStateException("Ledger missing with prior generation present: " + configPath);
+            return;
         }
+        try (var reader = Files.newBufferedReader(configPath)) {
+            Type type = new TypeToken<Map<String, ItemLedgerEntry>>() {}.getType();
+            Map<String, ItemLedgerEntry> loaded = AuditFiles.JSON.fromJson(reader, type);
+            loaded.forEach(ItemLedger::validate);
+            entries.putAll(loaded);
+            loaded.values().forEach(this::index);
+            if (Files.exists(cold)) for (String uid : loaded.keySet()) {
+                if (Files.exists(coldPath(uid))) promoted.add(uid);
+            }
+        } catch (Exception failure) { throw AuditFiles.invalid(configPath, failure); }
     }
 
     private void appendJsonLine(Path path, Object obj) {
-        // One compact JSON object per line. The writer is kept open between
-        // events to avoid re-opening the file (and re-creating directories)
-        // on every single movement event.
-        synchronized (this) {
-            try {
-                BufferedWriter w = path.equals(eventLog) ? eventWriter : duplicateWriter;
-                if (w == null) {
-                    Files.createDirectories(path.getParent());
-                    w = Files.newBufferedWriter(path, java.nio.file.StandardOpenOption.CREATE,
-                            java.nio.file.StandardOpenOption.APPEND);
-                    if (path.equals(eventLog)) eventWriter = w; else duplicateWriter = w;
-                }
-                w.write(jsonlGson.toJson(obj));
-                w.newLine();
-                w.flush();
-            } catch (IOException e) {
-                System.err.println("[AdminTools] Ledger write failed: " + e.getMessage());
-                try {
-                    if (path.equals(eventLog)) eventWriter = null; else duplicateWriter = null;
-                } catch (Exception ignored) {}
-            }
-        }
+        try { AuditFiles.append(path, obj); }
+        catch (IOException failure) { System.err.println("[AdminTools] Ledger write failed: " + failure); }
     }
 }

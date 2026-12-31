@@ -35,9 +35,6 @@ public final class PaperAdminToolsPlugin extends JavaPlugin {
                 super.log(admin, action, target, result);
             }
         };
-        // The shared ledger recovers from invalid input with an empty map.
-        // Refuse startup instead of overwriting an unreadable existing snapshot.
-        validateLedger(CONFIG.resolve("item_ledger.json"));
         itemLedger = new ItemLedger();
         inventoryViewer = new InventoryViewer(this);
         itemTracker = new PaperItemTracker(itemLedger);
@@ -94,7 +91,7 @@ public final class PaperAdminToolsPlugin extends JavaPlugin {
             }
             if (json.has("ledger_max_entries")) {
                 var limit = json.getAsJsonPrimitive("ledger_max_entries");
-                if (!limit.isNumber() || limit.getAsBigDecimal().intValueExact() < 1) {
+                if (!limit.isNumber() || limit.getAsBigDecimal().intValueExact() < 100) {
                     throw new IllegalArgumentException("ledger_max_entries");
                 }
             }

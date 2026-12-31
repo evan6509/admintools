@@ -31,7 +31,7 @@ build has the following targets (26.3 is an unreleased review-branch port):
 | Anti-xray | Packet obfuscation | Fabric integrates the attributed DrexHD/AntiXray engine; Paper uses its native anti-xray pipeline |
 
 Gating: viewer/trace/item commands accept their per-player permission node or
-OP4 (`Permissions.COMMANDS_GAMEMASTER`). `/adminaccess` itself requires OP4.
+OP4 (`PermissionManager.OWNER`). `/adminaccess` itself requires OP4.
 Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.).
 
 ### Fabric item identity system
@@ -56,8 +56,8 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
   `detect_creative_duplicates` config.
 - Mixins (26.2): `DataComponentPatchNetworkMixin` (outbound UID filtering),
   `RegistrySyncCompatibilityMixin` (legacy-only registry compatibility),
-  `ItemStackMatchingMixin`, `ItemStackSplitMixin`, `PlayerItemMixin` (pickup/drop), `ItemEntityMixin`
-  (spawn), `BlockItemPlaceMixin` (place).
+  `ItemStackMatchingMixin`, `ItemStackSplitMixin`, `QuickCraftMixin`, `PlayerItemMixin` (pickup/drop), `ItemEntityMixin`
+  (pickup, ground merge and retirement), `BlockItemPlaceMixin` (place).
   `admintools.mixins.json` is `required: true` — a missed injection crashes the
   game, it does not just log.
 
@@ -156,6 +156,7 @@ Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.)
   `src/main/java/com/echubbuck/admintools/test/` (not `src/test`).
 - `runGametestBlindstone` (both Fabric modules) runs the same suite beside an
   empty mod with Blindstone's ID and proves the anti-xray engine stays unloaded.
+  Both GameTest variants use fresh Loom directories under `build/gametest/`.
 - `./gradlew :paper-26-2:build` — compiles and packages the Paper adapter.
 
 - `./gradlew :version-26-3:runUnitTests` and `:version-26-3:runGametest` reuse

@@ -10,6 +10,24 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class OfflineIdentityTest {
     @TempDir Path dir;
+    @Test void missingLedgerIsRebuiltFromRetainedLocations() throws Exception {
+        Player owner;
+        String uid;
+        try (var f = new TrackerFixture(dir)) {
+            owner = f.player("Owner");
+            owner.getInventory().setItem(0, PaperTestSupport.item(Material.DIAMOND, 6));
+            f.tracker.scanNow();
+            uid = f.ledger.recent(1).getFirst().uid();
+        }
+        java.nio.file.Files.writeString(dir.resolve("ledger.json"), "{}");
+        try (var f = new TrackerFixture(dir)) {
+            f.online.add(owner);
+            f.tracker.scanNow();
+            assertEquals(6, f.ledger.entry(uid).count);
+            assertTrue(f.ledger.recent(10).isEmpty());
+        }
+    }
+
     @Test void logoutKeepsIdentityAndOnlineItemsCannotStealIt() {
         try (var f = new TrackerFixture(dir)) {
             var alice = f.player("Alice");

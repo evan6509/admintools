@@ -1,7 +1,6 @@
 package com.echubbuck.admintools.paper;
 
 import com.echubbuck.admintools.common.ItemAction;
-import com.echubbuck.admintools.common.ItemLedgerEntry;
 import com.echubbuck.admintools.common.ItemMovementEvent;
 import com.echubbuck.admintools.common.PermissionNodes;
 import org.bukkit.Bukkit;
@@ -63,29 +62,37 @@ public final class PaperAuditCommands {
         } catch (IllegalArgumentException exception) {
             return fail(sender, "Invalid UUID or page number (1-100).");
         }
-        synchronized (plugin.itemTracker()) {
-            return history(sender, uid, page);
-        }
+        int requested = page;
+        var ledger = plugin.ledger();
+        ledger.query(() -> ledger.trace(uid, requested, PAGE_SIZE), trace -> plugin.platform().reply(sender, () -> {
+            if (plugin.permissions().canUse(sender, PermissionNodes.ITEMTRACE)) history(sender, uid, requested, trace);
+        }));
+        return true;
     }
 
-    private boolean history(CommandSender sender, String uid, int page) {
+    private boolean history(CommandSender sender, String uid, int page,
+                            com.echubbuck.admintools.common.ItemLedger.Trace trace) {
+        if (trace == null) return fail(sender, "History unavailable. Try again later.");
+        var entry = trace.entry();
+        var history = trace.history();
         var time = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
-        ItemLedgerEntry entry = plugin.ledger().entry(uid);
-        if (entry == null) return fail(sender, "No identity found for " + uid + ".");
+        if (entry == null && history.total() == 0 && trace.alerts() == 0) return fail(sender, "No identity found for " + uid + ".");
         sender.sendMessage("--- Item Trace: " + uid + " ---");
-        sender.sendMessage("Item: " + entry.itemId + " (" + entry.count + ")");
-        sender.sendMessage("Created: " + time.format(new Date(entry.creationTime))
-                + " via " + entry.creationSource);
-        sender.sendMessage("Owner: " + entry.currentOwner + " @ " + entry.currentLocation);
-        sender.sendMessage("Status: " + entry.status);
-        var history = plugin.ledger().eventPageByUid(uid, page, PAGE_SIZE);
+        if (entry == null) sender.sendMessage("Archived history. Metadata unavailable.");
+        else {
+            sender.sendMessage("Item: " + entry.itemId + " (" + entry.count + ")");
+            sender.sendMessage("Created: " + time.format(new Date(entry.creationTime))
+                    + " via " + entry.creationSource);
+            sender.sendMessage("Owner: " + entry.currentOwner + " @ " + entry.currentLocation);
+            sender.sendMessage("Status: " + entry.status);
+        }
         int pages = Math.max(1, (history.total() + PAGE_SIZE - 1) / PAGE_SIZE);
         sender.sendMessage("History page " + page + "/" + pages + " (" + history.total() + " events)");
         for (ItemMovementEvent event : history.events()) {
             sender.sendMessage(time.format(new Date(event.timestamp())) + " " + event.action()
                     + " x" + event.count() + " " + value(event.from()) + " -> " + value(event.to()));
         }
-        sender.sendMessage("Duplicate alerts: " + plugin.ledger().duplicateAlertCount(uid));
+        sender.sendMessage("Duplicate alerts: " + trace.alerts());
         return true;
     }
 

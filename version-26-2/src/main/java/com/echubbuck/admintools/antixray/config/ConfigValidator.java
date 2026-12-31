@@ -50,6 +50,15 @@ public final class ConfigValidator {
             Setting setting = SETTINGS.get(entry.getKey());
             if (setting != null && !setting.valid().test(entry.getValue())) {
                 problems.add(prefix + entry.getKey() + " must be " + setting.expected());
+            } else if (setting == NUMBER) {
+                long value = (Long) entry.getValue();
+                boolean invalid = switch (entry.getKey()) {
+                    case "engineMode" -> value < 1 || value > 3;
+                    case "maxBlockHeight" -> value < -32768 || value > 32768;
+                    case "updateRadius" -> value < 0 || value > 4;
+                    default -> false;
+                };
+                if (invalid) problems.add(prefix + entry.getKey() + " outside supported range: " + value);
             }
         }
     }

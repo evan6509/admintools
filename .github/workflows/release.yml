@@ -56,7 +56,10 @@ jobs:
       - name: Build and test the cross-platform plugin
         shell: bash
         run: |
-          bash gradlew -p server-plugin --no-daemon --max-workers=1 clean build
+          version="${{ steps.release.outputs.version || '1.0.0' }}"
+          bash gradlew -p server-plugin --no-daemon --max-workers=1 clean build testPlatforms "-PreleaseVersion=$version"
+          jar=$(find server-plugin/build/libs -name "*-$version.jar" -print -quit)
+          unzip -p "$jar" plugin.yml | grep -Fx "version: '$version'"
       - name: Collect installable JARs
         shell: bash
         run: |

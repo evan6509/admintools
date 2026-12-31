@@ -12,6 +12,14 @@ import java.util.UUID;
 
 public class ItemIdentityManager {
     private final ItemLedger ledger;
+    private final java.util.Map<String, Integer> splits = new java.util.HashMap<>();
+
+    public void noteSplit(UUID parent, int amount) {
+        if (amount > 0) splits.merge(parent.toString(), amount, Integer::sum);
+    }
+
+    int splitAmount(String parent) { return splits.getOrDefault(parent, 0); }
+    void clearSplits() { splits.clear(); }
 
     public ItemIdentityManager(ItemLedger ledger) {
         this.ledger = ledger;
@@ -51,6 +59,7 @@ public class ItemIdentityManager {
     public UUID identifySplit(UUID parentUid, ItemStack child) {
         UUID childUid = assignIdentity(child, "SPLIT", null, null);
         if (childUid == null) return null;
+        noteSplit(parentUid, child.getCount());
         ledger.addParent(childUid.toString(), parentUid.toString());
         ledger.recordEvent(ItemMovementEvent.of(
                 childUid.toString(), ItemAction.SPLIT, itemId(child), child.getCount(),

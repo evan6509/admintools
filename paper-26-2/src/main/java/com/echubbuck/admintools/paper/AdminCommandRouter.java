@@ -31,7 +31,10 @@ public final class AdminCommandRouter implements CommandExecutor, TabCompleter {
         return switch (command.getName().toLowerCase(Locale.ROOT)) {
             case "invsee" -> invsee(sender, args);
             case "endersee" -> endersee(sender, args);
-            case "adminaccess" -> adminAccess(sender, args);
+            case "adminaccess" -> {
+                try { yield adminAccess(sender, args); }
+                catch (IllegalStateException failure) { yield fail(sender, "Failed to save permissions."); }
+            }
             case "admintools" -> reload(sender, args);
             case "itemtrace", "adminitem", "containertrace" -> plugin.auditCommands().execute(sender, command.getName(), args);
             default -> false;
@@ -100,7 +103,7 @@ public final class AdminCommandRouter implements CommandExecutor, TabCompleter {
         plugin.applyConfiguration();
         return configOk && permissionsOk
                 ? ok(sender, "AdminTools configuration reloaded.")
-                : fail(sender, "Reload failed; the previous valid settings remain active.");
+                : fail(sender, "Reload applied valid files only. Invalid files retained previous settings.");
     }
 
     @Override

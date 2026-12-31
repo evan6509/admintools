@@ -4,7 +4,7 @@ import com.echubbuck.admintools.common.ItemAction;
 import com.echubbuck.admintools.common.ItemLedger;
 import com.echubbuck.admintools.common.ItemMovementEvent;
 import com.echubbuck.admintools.identity.ItemIdentityManager;
-import com.google.gson.Gson;
+import com.echubbuck.admintools.common.AuditFiles;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
@@ -13,9 +13,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -33,10 +31,9 @@ public class ContainerAuditTracker {
 
     private final ItemIdentityManager identityManager;
     private final ItemLedger ledger;
-    private final Gson gson = new Gson();
     /** One shared session per physical container, even when several players have it open. */
     private final Map<String, Session> sessions = new HashMap<>();
-    private final Map<String, Long> recentlyLoggedUids = new HashMap<>();
+    private final Map<UUID, Map<String, Integer>> movements = new HashMap<>();
     private final Deque<ContainerAuditEvent> recentEvents = new ArrayDeque<>();
     private boolean enabled = true;
 
@@ -62,11 +59,17 @@ public class ContainerAuditTracker {
         return false;
     }
 
-    /** Suppresses the next player-inventory diff for a change already logged at container close. */
-    public synchronized boolean consumeRecentlyLogged(String uid) {
-        Long timestamp = recentlyLoggedUids.remove(uid);
-        return timestamp != null && System.currentTimeMillis() - timestamp <= 5_000;
+    public synchronized void sampleOpen() {
+        for (Session session : sessions.values()) sample(session);
     }
+
+    public synchronized int residual(UUID player, String uid, int delta) {
+        int observed = movements.getOrDefault(player, Map.of()).getOrDefault(uid, 0);
+        if (Integer.signum(observed) != -Integer.signum(delta)) return delta;
+        return Integer.signum(delta) * Math.max(0, Math.abs(delta) - Math.abs(observed));
+    }
+
+    public synchronized void endTick() { movements.clear(); }
 
     public ContainerKey keyFor(BlockEntity blockEntity) {
         if (!enabled || !(blockEntity instanceof Container)) return null;
@@ -89,12 +92,13 @@ public class ContainerAuditTracker {
         java.util.Set<UUID> activePlayers = new java.util.HashSet<>();
         activePlayers.add(player.getUUID());
         Container resolved = resolveContainer(blockEntity);
+        var baseline = snapshot(resolved, key);
         sessions.put(key.id(), new Session(
                 key,
                 resolved,
                 players,
                 activePlayers,
-                snapshot(resolved, key),
+                baseline, new HashMap<>(baseline),
                 System.currentTimeMillis()));
     }
 
@@ -104,6 +108,8 @@ public class ContainerAuditTracker {
         if (key == null) return;
         Session session = sessions.get(key.id());
         if (session == null) return;
+        if (!session.activePlayers().contains(player.getUUID())) return;
+        sample(session);
         session.activePlayers().remove(player.getUUID());
         if (session.activePlayers().isEmpty()) finish(key.id());
     }
@@ -129,7 +135,7 @@ public class ContainerAuditTracker {
         for (Session session : open) finish(session);
     }
 
-    public synchronized List<ContainerAuditEvent> recentFor(ContainerKey key, int limit) {
+    public List<ContainerAuditEvent> recentFor(ContainerKey key, int limit) {
         if (limit <= 0) return List.of();
         return readRecentEvents(key, limit);
     }
@@ -143,44 +149,71 @@ public class ContainerAuditTracker {
         if (session != null) finish(session);
     }
 
+    private static Map<String, Integer> totals(Map<String, StackSnapshot> stacks) {
+        Map<String, Integer> result = new LinkedHashMap<>();
+        stacks.values().forEach(stack -> result.merge(stack.itemId(), stack.count(), Integer::sum));
+        return result;
+    }
+
+    // Compare consecutive observations for item history, but retain the opening
+    // material totals separately for the shared-session summary.
+    private void sample(Session session) {
+        var current = snapshot(session.container(), session.containerKey());
+        var previous = session.last();
+        var uids = new java.util.HashSet<>(previous.keySet());
+        uids.addAll(current.keySet());
+        var deltas = new HashMap<String, Integer>();
+        for (String uid : uids) {
+            int before = previous.containsKey(uid) ? previous.get(uid).count() : 0;
+            int after = current.containsKey(uid) ? current.get(uid).count() : 0;
+            if (before != after) deltas.put(uid, after - before);
+        }
+        // A child created inside this inventory accounts for a corresponding parent loss.
+        for (String uid : deltas.keySet()) {
+            var entry = ledger.entry(uid);
+            if (deltas.get(uid) <= 0 || previous.containsKey(uid) || entry == null
+                    || !"SPLIT".equals(entry.creationSource) || entry.parents.isEmpty()) continue;
+            String parent = entry.parents.getFirst();
+            int internal = Math.min(deltas.get(uid), -deltas.getOrDefault(parent, 0));
+            if (internal > 0) {
+                deltas.merge(parent, internal, Integer::sum);
+                deltas.merge(uid, -internal, Integer::sum);
+            }
+        }
+        String viewers = playerNames(session);
+        String location = session.containerKey().location();
+        for (var change : deltas.entrySet()) {
+            int delta = change.getValue();
+            if (delta == 0) continue;
+            String uid = change.getKey();
+            boolean incoming = delta > 0;
+            var stack = (incoming ? current : previous).get(uid);
+            for (UUID player : session.activePlayers()) {
+                movements.computeIfAbsent(player, ignored -> new HashMap<>()).merge(uid, delta, Integer::sum);
+            }
+            ledger.recordEvent(ItemMovementEvent.of(uid,
+                    incoming ? ItemAction.CONTAINER_DEPOSIT : ItemAction.CONTAINER_WITHDRAWAL,
+                    stack.itemId(), Math.abs(delta), viewers, incoming ? viewers : location,
+                    incoming ? location : viewers, location));
+            // Never write a viewer list or the remaining chest quantity as the receiver.
+            var entry = ledger.entry(uid);
+            if (!incoming && !current.containsKey(uid) && entry != null && location.equals(entry.currentLocation))
+                ledger.setOwnerLocation(uid, "unknown", "unknown");
+        }
+        previous.clear();
+        previous.putAll(current);
+    }
+
     private void finish(Session session) {
-        Map<String, StackSnapshot> current = snapshot(session.container(), session.containerKey());
+        sample(session);
+        var net = totals(session.last());
+        totals(session.baseline()).forEach((item, count) -> net.merge(item, -count, Integer::sum));
         Map<String, Integer> added = new LinkedHashMap<>();
         Map<String, Integer> removed = new LinkedHashMap<>();
-
-        Map<String, Integer> allUids = new HashMap<>();
-        allUids.putAll(session.baselineCounts());
-        for (String uid : current.keySet()) allUids.putIfAbsent(uid, 0);
-
-        for (String uid : allUids.keySet()) {
-            int before = session.baselineCounts().getOrDefault(uid, 0);
-            int after = current.getOrDefault(uid, new StackSnapshot("", 0)).count();
-            int delta = after - before;
-            if (delta == 0) continue;
-            long now = System.currentTimeMillis();
-            recentlyLoggedUids.entrySet().removeIf(entry -> now - entry.getValue() > 5_000);
-            recentlyLoggedUids.put(uid, now);
-
-            String itemId = current.containsKey(uid)
-                    ? current.get(uid).itemId()
-                    : session.baselineItems().getOrDefault(uid, "minecraft:unknown");
-            String playerName = playerNames(session);
-            if (delta > 0) {
-                added.merge(itemId, delta, Integer::sum);
-                ledger.setOwnerLocation(uid, "container", session.containerKey().location());
-                ledger.recordEvent(ItemMovementEvent.of(
-                        uid, ItemAction.CONTAINER_DEPOSIT, itemId, delta,
-                        playerName, playerName, session.containerKey().location(), session.containerKey().location()));
-            } else {
-                int count = -delta;
-                removed.merge(itemId, count, Integer::sum);
-                ledger.setOwnerLocation(uid, playerName, ItemIdentityManager.ownerKey(playerName));
-                ledger.recordEvent(ItemMovementEvent.of(
-                        uid, ItemAction.CONTAINER_WITHDRAWAL, itemId, count,
-                        playerName, session.containerKey().location(), playerName, session.containerKey().location()));
-            }
-            ledger.updateCount(uid, Math.max(0, after));
-        }
+        net.forEach((item, delta) -> {
+            if (delta > 0) added.put(item, delta);
+            if (delta < 0) removed.put(item, -delta);
+        });
 
         ContainerAuditEvent event = new ContainerAuditEvent(
                 session.openedAt(),
@@ -213,6 +246,7 @@ public class ContainerAuditTracker {
             int total = (previous == null ? 0 : previous.count()) + stack.getCount();
             out.put(uidString, new StackSnapshot(itemId, total));
             ledger.setOwnerLocation(uidString, "container", key.location());
+            ledger.updateCount(uidString, total);
         }
         return out;
     }
@@ -231,37 +265,14 @@ public class ContainerAuditTracker {
     private void append(ContainerAuditEvent event) {
         Path path = logPath(event.key());
         try {
-            Files.createDirectories(path.getParent());
-            Files.writeString(path, gson.toJson(event) + System.lineSeparator(),
-                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            AuditFiles.append(path, event);
         } catch (IOException e) {
             System.err.println("[AdminTools] Container audit write failed: " + e.getMessage());
         }
     }
 
     private List<ContainerAuditEvent> readRecentEvents(ContainerKey key, int limit) {
-        Path path = logPath(key);
-        if (!Files.exists(path)) return List.of();
-        Deque<ContainerAuditEvent> events = new ArrayDeque<>(limit);
-        try (var reader = Files.newBufferedReader(path)) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (!line.isBlank()) {
-                    try {
-                        ContainerAuditEvent event = gson.fromJson(line, ContainerAuditEvent.class);
-                        if (event != null) {
-                            events.addLast(event);
-                            if (events.size() > limit) events.removeFirst();
-                        }
-                    } catch (Exception ignored) {
-                        // Keep earlier valid sessions if the final line was truncated.
-                    }
-                }
-            }
-        } catch (Exception e) {
-            System.err.println("[AdminTools] Container audit read failed: " + e.getMessage());
-        }
-        return new ArrayList<>(events);
+        return AuditFiles.recent(logPath(key), ContainerAuditEvent.class, limit);
     }
 
     private Path logPath(ContainerKey key) {
@@ -280,24 +291,9 @@ public class ContainerAuditTracker {
             Container container,
             Map<UUID, String> players,
             java.util.Set<UUID> activePlayers,
-            Map<String, StackSnapshot> baseline,
+            Map<String, StackSnapshot> baseline, Map<String, StackSnapshot> last,
             long openedAt) {
 
-        Map<String, Integer> baselineCounts() {
-            Map<String, Integer> counts = new HashMap<>();
-            for (Map.Entry<String, StackSnapshot> entry : baseline.entrySet()) {
-                counts.put(entry.getKey(), entry.getValue().count());
-            }
-            return counts;
-        }
-
-        Map<String, String> baselineItems() {
-            Map<String, String> items = new HashMap<>();
-            for (Map.Entry<String, StackSnapshot> entry : baseline.entrySet()) {
-                items.put(entry.getKey(), entry.getValue().itemId());
-            }
-            return items;
-        }
     }
 
     private static String playerNames(Session session) {

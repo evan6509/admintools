@@ -10,7 +10,7 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.commands.arguments.GameProfileArgument;
 import net.minecraft.network.chat.Component;
-import net.minecraft.server.permissions.Permissions;
+import com.echubbuck.admintools.common.PermissionManager;
 import net.minecraft.server.players.NameAndId;
 
 import java.util.Collection;
@@ -25,7 +25,7 @@ public final class AdminAccessCommand {
                 .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(PermissionNodes.VALUES, builder));
 
         dispatcher.register(Commands.literal("adminaccess")
-                .requires(source -> source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER))
+                .requires(source -> source.permissions().hasPermission(PermissionManager.OWNER))
                 .then(Commands.literal("grant")
                         .then(Commands.argument("player", GameProfileArgument.gameProfile())
                                 .then(permission.executes(ctx -> change(ctx.getSource(),
@@ -52,9 +52,15 @@ public final class AdminAccessCommand {
         }
         int changed = 0;
         for (NameAndId player : players) {
-            boolean didChange = grant
+            boolean didChange;
+            try {
+                didChange = grant
                     ? AdminToolsMod.getPermissionManager().grant(player.id(), permission)
                     : AdminToolsMod.getPermissionManager().remove(player.id(), permission);
+            } catch (IllegalStateException failure) {
+                source.sendFailure(Component.literal("Failed to save permissions for " + player.name()));
+                return changed;
+            }
             if (didChange) changed++;
             String verb = grant ? "Granted" : "Removed";
             source.sendSuccess(() -> Component.literal((didChange ? "§a" : "§7") + verb

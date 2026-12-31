@@ -12,6 +12,9 @@ access, and audit item and container movement.
 | `version-26-3` | Fabric (review branch) | 26.3 | 25 | Loader >= 0.19.3, Fabric API >= 0.163.0 |
 | `paper-26-2` | Paper | 26.2 | 25 | Paper API 26.2 build 121 |
 
+The [standalone server plugin](server-plugin/README.md) is an alternative for
+Spigot, Paper, Purpur and Folia on both targets. Install only one adapter.
+
 The current published **v1.0.0 release contains only Fabric 26.2 and Paper 26.2 artifacts**.
 Fabric 26.3 is available as source on this review branch and is not yet released.
 
@@ -35,7 +38,10 @@ the server platform; clients do not install AdminTools.
   each item move is attributed to the administrator in the audit log.
 - `/endersee` opens a 27-slot single-chest GUI, read-only.
 - `/adminaccess` grants AdminTools command permissions directly to player UUIDs;
-  OP4 always retains full access.
+  Fabric requires OP4 for access management, reload and duplicate notifications.
+  UUID grants apply to individual tools. Paper uses its operator flag.
+  Open viewers recheck permission and feature toggles. A failed grant save leaves
+  the effective grant unchanged.
 
 ### Fabric item identity
 
@@ -45,9 +51,12 @@ item packets and ignored during server-side item matching, so vanilla clients
 can connect and normal stacking, splitting, and merging are unaffected.
 
 - Splits record `SPLIT` lineage, merges record `MERGE` (absorbed parent), and
-  player-to-player moves are correlated as `TRANSFER`.
+  player-to-player moves are correlated as `TRANSFER`. Fabric includes the cursor
+  in player observations. A player drop requires a returned item entity. Unexplained
+  losses are `UNKNOWN`. Spawned loot has no inferred block breaker. Rapid moves
+  between samples and ambiguous merges can leave incomplete lineage.
 - `ItemDuplicateDetector` flags the same uid in two or more independent
-  locations (player inventories / ender chests). Detection is alert-only —
+  locations (player inventories, cursors and ender chests). Detection is alert-only —
   nothing is auto-removed. Creative-mode players are excluded unless
   `detect_creative_duplicates` is enabled.
 - Container audit records player sessions for chests, barrels, and shulker boxes,
@@ -60,7 +69,28 @@ can connect and normal stacking, splitting, and merging are unaffected.
   `logs/admintools/item_ledger.jsonl` (movement events), and
   `logs/admintools/item_duplicates.jsonl` (duplicate alerts).
 - `/itemtrace` reads the durable movement log and displays it in newest-first,
-  ten-event pages.
+  ten-event pages. Archived events remain searchable after terminal metadata
+  is pruned. History reads run asynchronously and recheck access before delivery.
+  Container history requires a loaded location.
+
+### Storage and recovery
+
+Back up the entire `config/admintools` and `logs/admintools` trees together while
+the server is stopped. The hot ledger checkpoint retains up to `ledger_max_entries`
+records (minimum 100). Active overflow lives under `item_ledger.json.cold/` by UID.
+Terminal metadata may be pruned. Keep the cold directory with the snapshot.
+Each replacement retains the prior generation as `.bak`. An unreadable ledger or
+plugin location snapshot stops initialization and leaves the original in place.
+An `.invalid` copy is attempted for diagnosis. Restore a consistent backup before
+restarting. Location checkpoints use a generation marker to detect skew, then
+reconcile live slots. Separate files can lag each other after a crash.
+
+JSONL files roll into numbered segments at 64 MiB. Keep segments in order.
+The first item query indexes existing history. Later queries index appended
+bytes and seek to the requested page. After restoring or externally changing
+logs, delete their derived `.index` directories while stopped to rebuild them.
+Plan disk space and inodes for cold files, indexes and append-only history.
+Checkpoint writes, cold reads and event appends can still delay busy ticks.
 
 ### Paper item identity
 
@@ -121,16 +151,21 @@ Paper's internal implementation.
 | `log_actions_to_file` | `true` | Write action log |
 | `invsee_edit_mode` | `false` | Make `/invsee` writable by default |
 | `detect_creative_duplicates` | `false` | Include creative players in dupe detection |
-| `ledger_max_entries` | `5000` | Soft cap; active identities are never evicted |
+| `ledger_max_entries` | `5000` | Hot checkpoint limit, minimum 100. Live overflow is stored on disk |
 | `enable_container_audit` | `true` | Log player-opened chests, barrels, and shulker boxes |
 
 Per-player grants live in `config/admintools/permissions.json`.
 Run `/admintools reload` as OP4 to validate and apply the AdminTools files without restarting.
+The Fabric and Paper 26.2 adapters apply valid files independently. JSON flags
+must be booleans. A failed file keeps its prior settings.
 
 Fabric anti-xray settings live in `config/admintools/antixray.toml`. The file is
 created with overworld mode `3`, Nether mode `1`, and anti-xray disabled by
 default for other dimensions. Custom dimensions use a quoted full identifier,
-for example `["example:mining_world"]`. Block IDs and block tags are accepted;
+for example `["example:mining_world"]`. Exact identifiers take precedence.
+Short names apply only to the Minecraft namespace. Supported ranges are 1–3
+for `engineMode`, 0–4 for `updateRadius`, and −32768 to 32768 for
+`maxBlockHeight` (rounded down to a section boundary). Block IDs and block tags are accepted;
 prefix an entry with `!` to remove it from an earlier tag expansion. A value of
 the wrong type, such as `enabled = "true"`, is rejected: a reload keeps every
 dimension's previous settings, and the server refuses to start until the setting
@@ -145,7 +180,7 @@ Available `/adminaccess` permission nodes:
 - `admintools.adminitem.give`, `admintools.adminitem.remove`, and
   `admintools.adminitem.*`
 - `admintools.antixray.bypass` (Fabric, when `usePermission = true`)
-- `admintools.*` for every AdminTools command
+- `admintools.*` for all grantable tools
 
 ## Building
 
@@ -155,6 +190,7 @@ Requires the Gradle wrapper (Gradle 9.5.1, Loom 1.17.14):
 ./gradlew :version-26-2:build   # Fabric 26.2
 ./gradlew :version-26-3:build   # Fabric 26.3 (review branch)
 ./gradlew :paper-26-2:build     # Paper
+./gradlew -p server-plugin build testPlatforms # standalone, all eight APIs
 ```
 
 Artifacts:
@@ -162,6 +198,9 @@ Artifacts:
 - `version-26-2/build/libs/admintools-26.2-1.0.0.jar`
 - `version-26-3/build/libs/admintools-26.3-1.0.0.jar` (unreleased)
 - `paper-26-2/build/libs/admintools-paper-26.2-1.0.0.jar`
+- `server-plugin/build/libs/admintools-server-1.0.0.jar`
+
+Pass the same `-PreleaseVersion=...` to both builds for a release.
 
 ## Testing
 
@@ -178,16 +217,10 @@ python3 tests/test_fabric_targets.py --jars # after building both Fabric jars
 
 Use Java 25 and append `--no-daemon --max-workers=1` for sequential verification.
 
-### Verification status (2026-10-24)
-
-- The rerun Gradle build passed for Fabric 26.2, Fabric 26.3, and Paper 26.2.
-- The Fabric GameTest suites passed all 17 required tests on 26.2 and all 18 on
-  26.3. The 26.3-specific suite exercises a player drop and verifies one `DROP`
-  ledger event with the item UID preserved.
-- Both production Fabric JARs passed metadata and test-code exclusion checks.
-- These GameTests use a disposable harness. No connected vanilla-client or
-  manual gameplay smoke test was performed for this branch build. The 26.3
-  artifact remains unreleased and is not part of public v1.0.0.
+The GameTest tasks create disposable directories under each module's
+`build/gametest/`. The Blindstone stand-in verifies suppression by mod ID.
+Connected vanilla clients, third-party plugins and full Blindstone compatibility
+still require separate integration testing.
 
 Do not accept the EULA or run the manual server as part of automated verification.
 
@@ -228,4 +261,4 @@ AdminTools is MIT licensed. The integrated Fabric anti-xray engine is adapted
 from DrexHD/AntiXray under the MIT License; see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Paper editable inventory views apply cursor clicks, shift transfers, hotbar swaps, directly to the live target inventory. Validated drags commit on the next tick after Paper restores the canceled drag cursor, and abort if the view, cursor, or affected live slots change. Self-viewing is rejected. Drop, creative clone, double-click collection, and bundle actions in these views are disabled. Read-only and ender views refresh each tick.
+Paper editable views reject stale displays and stage cursor clicks, shift transfers and hotbar swaps. Failed writes trigger best-effort rollback and verification. Validated drags commit on the next tick after Paper restores the canceled drag cursor, and abort if the view, cursor, or affected live slots change. Self-viewing is rejected. Drop, creative clone, double-click collection, and bundle actions in these views are disabled. Read-only and ender views refresh each tick.

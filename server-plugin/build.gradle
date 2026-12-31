@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'com.echubbuck'
-version = '1.0.0'
+version = providers.gradleProperty('releaseVersion').getOrElse('1.0.0')
 
 java {
     toolchain.languageVersion = JavaLanguageVersion.of(25)
@@ -100,7 +100,7 @@ tasks.register('testPlatforms') {
 def common = file('../version-26-2/src/main/java/com/echubbuck/admintools/common')
 compileJava {
     options.release = 25
-    source(['ActionLogger', 'ConfigManager', 'ItemAction', 'ItemIdentity', 'ItemLedger',
+    source(['ActionLogger', 'AuditFiles', 'ConfigManager', 'ItemAction', 'ItemIdentity', 'ItemLedger',
             'ItemLedgerEntry', 'ItemMovementEvent', 'PermissionNodes'].collect { new File(common, it + '.java') })
 }
 

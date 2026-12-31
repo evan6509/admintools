@@ -43,6 +43,12 @@ class Platform {
 
     void region(World world, int x, int z, Runnable action) { action.run(); }
 
+    void reply(org.bukkit.command.CommandSender sender, Runnable action) {
+        if (!stopped) Bukkit.getScheduler().runTask(plugin, () -> {
+            if (!stopped && (!(sender instanceof Player player) || live(player))) action.run();
+        });
+    }
+
     void start(PaperItemTracker tracker) {
         cancel = repeat(new Runnable() {
             int ticks;

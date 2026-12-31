@@ -3,344 +3,200 @@ package com.echubbuck.admintools.identity;
 import com.echubbuck.admintools.container.ContainerAuditTracker;
 import com.echubbuck.admintools.common.ItemAction;
 import com.echubbuck.admintools.common.ItemMovementEvent;
+import com.echubbuck.admintools.common.ItemLedger;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Iterator;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
+import java.util.*;
 
 public class ItemMovementTracker {
-    /** How long a sink-recorded drop/pickup suppresses the diff-side duplicate event. */
-    private static final int SINK_MEMORY_TICKS = 3;
-    /** How long a container deposit waits for a matching withdrawal before expiring. */
-    private static final int CONTAINER_MEMORY_TICKS = 600;
-
     private final ItemIdentityManager identityManager;
+    private final ItemLedger ledger;
     private final ItemDuplicateDetector duplicateDetector;
-    private final ContainerAuditTracker containerAuditTracker;
+    private final ContainerAuditTracker containers;
+    private final Map<UUID, Map<String, ItemStack>> previous = new HashMap<>();
+    private final Set<String> external = new HashSet<>();
+    private final Map<String, Integer> placements = new HashMap<>();
+    private final Map<String, Integer> consumed = new HashMap<>();
+    private int ticks;
 
-    private final Map<UUID, Map<String, Integer>> prevCounts = new HashMap<>();
-    private final Map<UUID, Map<String, String>> prevItems = new HashMap<>();
-    /** Uids the event sink already logged as DROP/PICKUP -> tick stamp, to avoid double logging. */
-    private final Map<String, Integer> sinkDrops = new HashMap<>();
-    private final Map<String, Integer> sinkPickups = new HashMap<>();
-    /** Uids changed through editable invsee and already logged with the admin actor. */
-    private final Map<String, Integer> adminMoves = new HashMap<>();
-    /** Uids seen disappearing into an open container -> tick stamp, for withdrawal attribution. */
-    private final Map<String, Integer> containerDeposits = new HashMap<>();
-    private int tickCounter = 0;
-
-    public ItemMovementTracker(ItemIdentityManager identityManager, ItemDuplicateDetector duplicateDetector) {
-        this(identityManager, duplicateDetector, null);
+    public ItemMovementTracker(ItemIdentityManager identities, ItemDuplicateDetector detector) {
+        this(identities, detector, null);
     }
 
-    public ItemMovementTracker(ItemIdentityManager identityManager,
-                               ItemDuplicateDetector duplicateDetector,
-                               ContainerAuditTracker containerAuditTracker) {
-        this.identityManager = identityManager;
-        this.duplicateDetector = duplicateDetector;
-        this.containerAuditTracker = containerAuditTracker;
+    public ItemMovementTracker(ItemIdentityManager identities, ItemDuplicateDetector detector,
+                               ContainerAuditTracker containers) {
+        identityManager = identities;
+        ledger = identities.ledger();
+        duplicateDetector = detector;
+        this.containers = containers;
     }
 
-    public ItemIdentityManager identityManager() {
-        return identityManager;
+    public ItemIdentityManager identityManager() { return identityManager; }
+    public void noteSinkDrop(String uid) { external.add(uid); }
+    public void noteSinkPickup(String uid) { external.add(uid); }
+    public void noteAdminMove(String uid) { external.add(uid); }
+    public void notePlace(String uid) { placements.merge(uid, 1, Integer::sum); }
+    public void noteConsumption(String uid, int count) { consumed.merge(uid, count, Integer::sum); }
+    public void forgetPlayer(UUID uuid) { previous.remove(uuid); }
+
+    private Map<String, ItemStack> snapshot(ServerPlayer player) {
+        Map<String, ItemStack> stacks = new HashMap<>();
+        for (net.minecraft.world.Container inventory : List.of(player.getInventory(), player.getEnderChestInventory())) {
+            for (int i = 0; i < inventory.getContainerSize(); i++) add(player, stacks, inventory.getItem(i));
+        }
+        add(player, stacks, player.containerMenu.getCarried());
+        return stacks;
     }
 
-    // --- Hooks from ItemEventSink ---
-
-    /** The sink logged a DROP for this uid; the diff should not log a second one. */
-    public void noteSinkDrop(String uid) {
-        sinkDrops.put(uid, tickCounter);
+    private void add(ServerPlayer player, Map<String, ItemStack> stacks, ItemStack stack) {
+        if (stack.isEmpty()) return;
+        String uid = identityManager.ensureIdentity(stack, "UNKNOWN", player.getUUID(), player.getScoreboardName()).toString();
+        ItemStack existing = stacks.get(uid);
+        if (existing == null) stacks.put(uid, stack.copy());
+        else existing.grow(stack.getCount());
     }
 
-    /** The sink logged a PICKUP for this uid; the diff should not log UNKNOWN arrival. */
-    public void noteSinkPickup(String uid) {
-        sinkPickups.put(uid, tickCounter);
+    private void observe(String name, String uid, ItemStack stack) {
+        var entry = ledger.entry(uid);
+        if (entry != null && !"ACTIVE".equals(entry.status)) {
+            System.err.println("[AdminTools] Live UID " + uid + " conflicts with " + entry.status);
+            ledger.setStatus(uid, "ACTIVE");
+        }
+        ledger.updateCount(uid, stack.getCount());
+        ledger.setOwnerLocation(uid, name, ItemIdentityManager.ownerKey(name));
     }
 
-    public void noteAdminMove(String uid) {
-        adminMoves.put(uid, tickCounter);
-    }
-
-    // --- Lifecycle ---
-
-    /** Seeds the snapshot for a newly-joined player without emitting movement events. */
     public void baselinePlayer(ServerPlayer player) {
-        String name = player.getScoreboardName();
-        UUID puuid = player.getUUID();
-        Map<String, Integer> counts = new HashMap<>();
-        Map<String, String> items = new HashMap<>();
-        for (ItemStack s : collectStacks(player)) {
-            UUID uid = identityManager.ensureIdentity(s, "UNKNOWN", puuid, name);
-            counts.merge(uid.toString(), s.getCount(), Integer::sum);
-            items.putIfAbsent(uid.toString(), identityManager.itemId(s));
-        }
-        prevCounts.put(puuid, counts);
-        prevItems.put(puuid, items);
+        var stacks = snapshot(player);
+        stacks.forEach((uid, stack) -> observe(player.getScoreboardName(), uid, stack));
+        previous.put(player.getUUID(), stacks);
     }
 
-    /**
-     * Once-per-tick maintenance. Registered on START_SERVER_TICK (not per-level,
-     * which would run the scans once per dimension).
-     */
     public void onServerTick(MinecraftServer server) {
-        tickCounter++;
-        scanAll(server);
-        if (tickCounter % 100 == 0) { // every ~5 seconds
-            duplicateDetector.scanPlayers(server.getPlayerList().getPlayers());
-        }
-        if (tickCounter % 600 == 0) { // every ~30 seconds
-            identityManager.ledger().saveIfDirty();
-        }
+        var players = server.getPlayerList().getPlayers();
+        scanPlayers(players);
+        if (++ticks % 100 == 0) duplicateDetector.scanPlayers(players);
+        if (ticks % 600 == 0) ledger.saveIfDirty();
     }
 
-    /** Drops all per-player state on logout so the maps stay bounded. */
-    public void forgetPlayer(UUID uuid) {
-        prevCounts.remove(uuid);
-        prevItems.remove(uuid);
+    private record Change(ServerPlayer player, String uid, ItemStack stack, int delta, boolean retained) {
+        String name() { return player.getScoreboardName(); }
+        String item() { return ItemIdentityManager.itemId(stack); }
     }
 
-    private boolean sinkRecorded(Map<String, Integer> memory, String uid) {
-        Integer t = memory.get(uid);
-        return t != null && tickCounter - t <= SINK_MEMORY_TICKS;
-    }
-
-    private boolean withdrawnFromContainer(String uid) {
-        if (containerDeposits.containsKey(uid)) return true;
-        var entry = identityManager.ledger().entry(uid);
-        return entry != null && "container".equals(entry.currentOwner);
-    }
-
-    private static final class PlayerDelta {
-        final UUID player;
-        final String name;
-        final Map<String, Integer> deltas = new HashMap<>(); // uid -> count delta
-        final Map<String, String> item = new HashMap<>();    // uid -> itemId
-        final Set<String> externallyLoggedLosses = new HashSet<>(); // sink DROP or container deposit
-
-        PlayerDelta(UUID player, String name) {
-            this.player = player;
-            this.name = name;
-        }
-    }
-
-    private void scanAll(MinecraftServer server) {
-        List<PlayerDelta> deltas = new ArrayList<>();
-        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            deltas.add(scanPlayer(player));
-        }
-        correlateTransfers(deltas);
-        pruneMemories();
-    }
-
-    private void pruneMemories() {
-        pruneMemory(sinkDrops, SINK_MEMORY_TICKS * 8);
-        pruneMemory(sinkPickups, SINK_MEMORY_TICKS * 8);
-        pruneMemory(adminMoves, SINK_MEMORY_TICKS * 8);
-        pruneMemory(containerDeposits, CONTAINER_MEMORY_TICKS);
-    }
-
-    private void pruneMemory(Map<String, Integer> memory, int maxAgeTicks) {
-        if (memory.isEmpty()) return;
-        Iterator<Map.Entry<String, Integer>> it = memory.entrySet().iterator();
-        while (it.hasNext()) {
-            if (tickCounter - it.next().getValue() > maxAgeTicks) it.remove();
-        }
-    }
-
-    private PlayerDelta scanPlayer(ServerPlayer player) {
-        String name = player.getScoreboardName();
-        UUID puuid = player.getUUID();
-        List<ItemStack> stacks = collectStacks(player);
-
-        PlayerDelta pd = new PlayerDelta(puuid, name);
-
-        Map<String, Integer> currentCounts = new HashMap<>();
-
-        // Pass 1: ensure identities. Real splits are identified at ItemStack.split;
-        // repeated UIDs here are therefore preserved for duplicate detection.
-        for (ItemStack s : stacks) {
-            UUID uid = identityManager.ensureIdentity(s, "UNKNOWN", puuid, name);
-            String u = uid.toString();
-            currentCounts.merge(u, s.getCount(), Integer::sum);
-            pd.item.putIfAbsent(u, identityManager.itemId(s));
-        }
-
-        // Pass 2: diff against the previous snapshot.
-        Map<String, Integer> prev = prevCounts.getOrDefault(puuid, Map.of());
-        Map<String, String> prevItem = prevItems.getOrDefault(puuid, Map.of());
-        for (Map.Entry<String, Integer> e : currentCounts.entrySet()) {
-            String uid = e.getKey();
-            int now = e.getValue();
-            int before = prev.getOrDefault(uid, -1);
-            if (before == -1) {
-                boolean adminMove = sinkRecorded(adminMoves, uid);
-                if (!adminMove) pd.deltas.put(uid, now);
-                identityManager.ledger().setOwnerLocation(uid, name, ItemIdentityManager.ownerKey(name));
-                boolean containerEventLogged = containerAuditTracker != null
-                        && containerAuditTracker.consumeRecentlyLogged(uid);
-                boolean auditingContainer = containerAuditTracker != null
-                        && containerAuditTracker.hasActiveSession(puuid);
-                if (adminMove || containerEventLogged || auditingContainer) {
-                    // The open container session will attribute this arrival precisely on close.
-                } else if (withdrawnFromContainer(uid)) {
-                    // This uid was previously deposited into a container by someone; attribute the return.
-                    containerDeposits.remove(uid);
-                    identityManager.ledger().setOwnerLocation(uid, name, ItemIdentityManager.ownerKey(name));
-                    identityManager.ledger().recordEvent(ItemMovementEvent.of(
-                            uid, ItemAction.CONTAINER_WITHDRAWAL, pd.item.get(uid), now,
-                            "container", "container", name, ItemIdentityManager.ownerKey(name)));
-                } else if (!sinkRecorded(sinkPickups, uid) && !createdAsSplit(uid)) {
-                    identityManager.ledger().recordEvent(ItemMovementEvent.of(
-                            uid, ItemAction.UNKNOWN, pd.item.get(uid), now, name, null, name,
-                            ItemIdentityManager.ownerKey(name)));
-                }
-            } else if (before != now) {
-                if (!sinkRecorded(adminMoves, uid)) pd.deltas.put(uid, now - before);
-                identityManager.ledger().updateCount(uid, now);
-            }
-        }
-        for (Map.Entry<String, Integer> e : prev.entrySet()) {
-            String uid = e.getKey();
-            if (currentCounts.containsKey(uid)) continue;
-            int lost = e.getValue();
-            String item = prevItem.get(uid);
-            // A same-item stack in this player gained exactly the lost amount -> the two merged
-            // and this identity was absorbed (history preserved in the ledger).
-            boolean merged = false;
-            if (item != null) {
-                for (Map.Entry<String, Integer> c : currentCounts.entrySet()) {
-                    if (prev.containsKey(c.getKey())
-                            && item.equals(pd.item.get(c.getKey()))
-                            && c.getValue() - prev.get(c.getKey()) == lost) {
-                        identityManager.ledger().addParent(c.getKey(), uid);
-                        identityManager.ledger().setStatus(uid, "MERGED");
-                        identityManager.ledger().recordEvent(ItemMovementEvent.of(
-                                uid, ItemAction.MERGE, item, lost, name, uid, c.getKey(),
-                                ItemIdentityManager.ownerKey(name)));
-                        merged = true;
-                        break;
+    public void scanPlayers(List<ServerPlayer> players) {
+        if (containers != null) containers.sampleOpen();
+        Map<String, List<Change>> changes = new HashMap<>();
+        Set<String> live = new HashSet<>();
+        List<Runnable> observations = new ArrayList<>();
+        for (var player : players) {
+            var current = snapshot(player);
+            var before = previous.put(player.getUUID(), current);
+            live.addAll(current.keySet());
+            if (before == null) before = Map.of();
+            Set<String> ids = new HashSet<>(before.keySet());
+            ids.addAll(current.keySet());
+            for (String uid : ids) {
+                ItemStack old = before.getOrDefault(uid, ItemStack.EMPTY);
+                ItemStack now = current.getOrDefault(uid, ItemStack.EMPTY);
+                int delta = now.getCount() - old.getCount();
+                if (!now.isEmpty() && (delta != 0 || external.contains(uid)))
+                    observations.add(() -> observe(player.getScoreboardName(), uid, now));
+                if (delta == 0 || external.contains(uid)) continue;
+                if (containers != null) delta = containers.residual(player.getUUID(), uid, delta);
+                if (delta == 0) continue;
+                if (delta < 0) {
+                    int placed = Math.min(-delta, placements.getOrDefault(uid, 0));
+                    int used = Math.min(-delta - placed, Math.max(0, consumed.getOrDefault(uid, 0) - placed));
+                    if (used > 0) ledger.recordEvent(ItemMovementEvent.of(uid, ItemAction.CONSUMED,
+                            ItemIdentityManager.itemId(old), used, player.getScoreboardName(),
+                            player.getScoreboardName(), "consumed", "consumed"));
+                    delta += placed + used;
+                    if (delta == 0 && now.isEmpty()) {
+                        ledger.updateCount(uid, 0);
+                        ledger.setStatus(uid, "CONSUMED");
+                        ledger.setOwnerLocation(uid, null, placed > 0 ? "placed" : "consumed");
                     }
+                    delta += Math.min(-delta, identityManager.splitAmount(uid));
+                    if (delta == 0) continue;
                 }
-            }
-            if (!merged) {
-                // Identity left this player (dropped / moved / consumed / transferred).
-                boolean adminMove = sinkRecorded(adminMoves, uid);
-                if (!adminMove) pd.deltas.put(uid, -lost);
-                pd.item.putIfAbsent(uid, item == null ? "" : item);
-                boolean containerEventLogged = containerAuditTracker != null
-                        && containerAuditTracker.consumeRecentlyLogged(uid);
-                if (adminMove) {
-                    pd.externallyLoggedLosses.add(uid);
-                } else if (sinkRecorded(sinkDrops, uid)) {
-                    // Exact drop already recorded by ItemEventSink.onDrop; sync location only.
-                    identityManager.ledger().setOwnerLocation(uid, "ground", null);
-                    pd.externallyLoggedLosses.add(uid);
-                } else if (containerEventLogged) {
-                    // Exact container audit already recorded this loss at menu close.
-                    pd.externallyLoggedLosses.add(uid);
-                } else if (containerAuditTracker != null
-                        && containerAuditTracker.hasActiveSession(puuid)) {
-                    // The open container session will attribute this loss precisely on close.
-                    identityManager.ledger().setOwnerLocation(uid, "container", null);
-                    pd.externallyLoggedLosses.add(uid);
-                } else if (player.containerMenu != null && player.containerMenu != player.inventoryMenu) {
-                    // Went straight into an open container GUI: a deposit, not a drop.
-                    identityManager.ledger().setOwnerLocation(uid, "container", null);
-                    containerDeposits.put(uid, tickCounter);
-                    identityManager.ledger().recordEvent(ItemMovementEvent.of(
-                            uid, ItemAction.CONTAINER_DEPOSIT, item == null ? "" : item, lost,
-                            name, name, "container", "container"));
-                    pd.externallyLoggedLosses.add(uid);
-                } else {
-                    identityManager.ledger().setOwnerLocation(uid, "ground", null);
-                }
+                changes.computeIfAbsent(uid, ignored -> new ArrayList<>()).add(new Change(player, uid,
+                        delta < 0 ? old : now, delta, !old.isEmpty() && !now.isEmpty()));
             }
         }
-
-        prevCounts.put(puuid, new HashMap<>(currentCounts));
-        prevItems.put(puuid, new HashMap<>(pd.item));
-        return pd;
-    }
-
-    private boolean createdAsSplit(String uid) {
-        var entry = identityManager.ledger().entry(uid);
-        return entry != null && "SPLIT".equals(entry.creationSource);
-    }
-
-    private void correlateTransfers(List<PlayerDelta> deltas) {
-        // Group by uid: collect every (player, delta) observed this tick.
-        Map<String, List<PlayerDelta>> byUid = new HashMap<>();
-        for (PlayerDelta pd : deltas) {
-            for (String uid : pd.deltas.keySet()) {
-                byUid.computeIfAbsent(uid, k -> new ArrayList<>()).add(pd);
-            }
-        }
-
-        for (Map.Entry<String, List<PlayerDelta>> e : byUid.entrySet()) {
-            String uid = e.getKey();
-            List<PlayerDelta> involved = e.getValue();
-            if (involved.size() == 1) {
-                PlayerDelta pd = involved.get(0);
-                int delta = pd.deltas.get(uid);
-                if (delta < 0 && !pd.externallyLoggedLosses.contains(uid)) {
-                    identityManager.ledger().recordEvent(ItemMovementEvent.of(
-                            uid, ItemAction.DROP, pd.item.get(uid), -delta, pd.name, pd.name, "ground",
-                            ItemIdentityManager.ownerKey(pd.name)));
-                }
+        // Reserve direct UID transfers and observed menu slots before inferring merges.
+        Map<ServerPlayer, List<Change>> residual = new HashMap<>();
+        for (var group : changes.values()) {
+            if (group.size() == 2 && group.getFirst().delta == -group.getLast().delta) {
+                Change from = group.getFirst().delta < 0 ? group.getFirst() : group.getLast();
+                Change to = from == group.getFirst() ? group.getLast() : group.getFirst();
+                ledger.recordEvent(ItemMovementEvent.of(from.uid, ItemAction.TRANSFER, from.item(),
+                        to.delta, from.name(), from.name(), to.name(), ItemIdentityManager.ownerKey(to.name())));
                 continue;
             }
-            // Pair a negative delta (sender) with a positive delta (receiver) of equal magnitude.
-            Set<PlayerDelta> matched = new HashSet<>();
-            for (PlayerDelta from : involved) {
-                int fromDelta = from.deltas.get(uid);
-                if (fromDelta >= 0) continue;
-                for (PlayerDelta to : involved) {
-                    if (to == from || matched.contains(to)) continue;
-                    int toDelta = to.deltas.getOrDefault(uid, 0);
-                    if (toDelta > 0 && toDelta == -fromDelta) {
-                        matched.add(from);
-                        matched.add(to);
-                        identityManager.ledger().recordEvent(ItemMovementEvent.of(
-                                uid, ItemAction.TRANSFER, from.item.getOrDefault(uid, ""), toDelta,
-                                from.name, from.name, to.name, ItemIdentityManager.ownerKey(to.name)));
-                        identityManager.ledger().setOwnerLocation(uid, to.name, ItemIdentityManager.ownerKey(to.name));
-                        break;
-                    }
-                }
-            }
-            // Any unpaired loss is a drop (unless already logged by the sink or a container deposit).
-            for (PlayerDelta pd : involved) {
-                if (matched.contains(pd)) continue;
-                int delta = pd.deltas.get(uid);
-                if (delta < 0 && !pd.externallyLoggedLosses.contains(uid)) {
-                    identityManager.ledger().recordEvent(ItemMovementEvent.of(
-                            uid, ItemAction.DROP, pd.item.getOrDefault(uid, ""), -delta, pd.name, pd.name,
-                            "ground", ItemIdentityManager.ownerKey(pd.name)));
-                }
+            for (Change c : group) {
+                if (c.delta < 0 && !c.retained && !live.contains(c.uid) && inMenu(c)) {
+                    ledger.setOwnerLocation(c.uid, "container", "container");
+                    ledger.recordEvent(ItemMovementEvent.of(c.uid, ItemAction.CONTAINER_DEPOSIT,
+                            c.item(), -c.delta, c.name(), c.name(), "container", "container"));
+                } else residual.computeIfAbsent(c.player, ignored -> new ArrayList<>()).add(c);
             }
         }
+        for (var group : residual.values()) classify(group, live);
+        // Read persisted ownership before publishing any arrivals, independent of iteration order.
+        observations.forEach(Runnable::run);
+        external.clear();
+        placements.clear();
+        consumed.clear();
+        identityManager.clearSplits();
+        if (containers != null) containers.endTick();
     }
 
-    private List<ItemStack> collectStacks(ServerPlayer player) {
-        List<ItemStack> out = new ArrayList<>();
-        var inv = player.getInventory();
-        for (int i = 0; i < inv.getContainerSize(); i++) {
-            ItemStack s = inv.getItem(i);
-            if (!s.isEmpty()) out.add(s);
+    private boolean inMenu(Change c) {
+        var menu = c.player.containerMenu;
+        if (menu == c.player.inventoryMenu || menu instanceof com.echubbuck.admintools.gui.InvSeeScreenHandler
+                || menu instanceof com.echubbuck.admintools.gui.EnderSeeScreenHandler) return false;
+        for (var slot : menu.slots) {
+            if (slot.container == c.player.getInventory()) continue;
+            UUID uid = identityManager.getIdentity(slot.getItem());
+            if (uid != null && c.uid.equals(uid.toString())) return true;
         }
-        var ender = player.getEnderChestInventory();
-        for (int i = 0; i < ender.getContainerSize(); i++) {
-            ItemStack s = ender.getItem(i);
-            if (!s.isEmpty()) out.add(s);
+        return false;
+    }
+
+    private static boolean compatible(Change loss, Change gain) {
+        return !loss.retained && loss.delta < 0 && gain.retained && gain.delta == -loss.delta
+                && ItemStack.isSameItemSameComponents(loss.stack, gain.stack);
+    }
+
+    private void classify(List<Change> group, Set<String> live) {
+        for (Change c : group) {
+            var entry = ledger.entry(c.uid);
+            if (c.delta > 0) {
+                if (c.retained) continue;
+                boolean withdrawal = entry != null && "container".equals(entry.currentOwner);
+                if (!withdrawal && entry != null && "SPLIT".equals(entry.creationSource)) continue;
+                ledger.recordEvent(ItemMovementEvent.of(c.uid, withdrawal ? ItemAction.CONTAINER_WITHDRAWAL
+                        : ItemAction.UNKNOWN, c.item(), c.delta, c.name(), withdrawal ? "container" : null,
+                        c.name(), ItemIdentityManager.ownerKey(c.name())));
+                continue;
+            }
+            if (!c.retained && live.contains(c.uid)) continue;
+            var matches = group.stream().filter(gain -> compatible(c, gain)).toList();
+            if (matches.size() == 1 && group.stream().filter(loss -> compatible(loss, matches.getFirst())).count() == 1) {
+                String target = matches.getFirst().uid;
+                ledger.addParent(target, c.uid);
+                ledger.setStatus(c.uid, "MERGED");
+                ledger.updateCount(c.uid, 0);
+                ledger.recordEvent(ItemMovementEvent.of(c.uid, ItemAction.MERGE, c.item(), -c.delta,
+                        c.name(), c.uid, target, ItemIdentityManager.ownerKey(c.name())));
+            } else {
+                if (!c.retained) ledger.setOwnerLocation(c.uid, "unknown", "unknown");
+                ledger.recordEvent(ItemMovementEvent.of(c.uid, ItemAction.UNKNOWN, c.item(), -c.delta,
+                        c.name(), c.name(), null, "unknown"));
+            }
         }
-        return out;
     }
 }

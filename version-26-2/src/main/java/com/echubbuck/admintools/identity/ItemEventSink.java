@@ -5,22 +5,11 @@ import com.echubbuck.admintools.common.ItemMovementEvent;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 
-import java.util.HashMap;
-import java.util.Iterator;
-import java.util.Map;
 import java.util.UUID;
 
 public class ItemEventSink {
-    private static final long BREAK_WINDOW_MS = 2000;
-    private static final long DROP_MEMORY_MS = 5000;
-
     private final ItemIdentityManager identityManager;
     private final ItemMovementTracker movementTracker;
-
-    /** Most recent block break per player, so ground items attribute to the breaker. */
-    private final Map<UUID, Long> lastBreakTimes = new HashMap<>();
-    /** Uids of stacks this player dropped via Player.drop; lets spawned ItemEntities be attributed exactly. */
-    private final Map<String, Long> expectedDropUids = new HashMap<>();
 
     public ItemEventSink(ItemIdentityManager identityManager, ItemMovementTracker movementTracker) {
         this.identityManager = identityManager;
@@ -132,8 +121,8 @@ public class ItemEventSink {
         String name = player.getScoreboardName();
         UUID uid = identityManager.ensureIdentity(stack, "DROP", player.getUUID(), name);
         if (movementTracker != null) movementTracker.noteSinkDrop(uid.toString());
-        expectedDropUids.put(uid.toString(), System.currentTimeMillis());
-        pruneExpectedDrops();
+        identityManager.ledger().setOwnerLocation(uid.toString(), "ground", "ground");
+        identityManager.ledger().updateCount(uid.toString(), stack.getCount());
         identityManager.ledger().recordEvent(ItemMovementEvent.of(
                 uid.toString(), ItemAction.DROP, identityManager.itemId(stack), stack.getCount(),
                 name, name, "ground", "ground"));
@@ -143,59 +132,42 @@ public class ItemEventSink {
         if (handStack.isEmpty()) return;
         String name = player.getScoreboardName();
         UUID uid = identityManager.getIdentity(handStack);
-        if (uid == null) return; // un-tagged legacy item placed; count change tracked by diff
+        if (uid == null) return;
+        if (!player.hasInfiniteMaterials() && movementTracker != null) movementTracker.notePlace(uid.toString());
         identityManager.ledger().recordEvent(ItemMovementEvent.of(
                 uid.toString(), ItemAction.PLACE, identityManager.itemId(handStack), 1,
                 name, name, "placed", "placed"));
     }
 
-    public void onBreak(Player player) {
-        lastBreakTimes.put(player.getUUID(), System.currentTimeMillis());
-        if (lastBreakTimes.size() > 128) {
-            lastBreakTimes.entrySet().removeIf(e -> System.currentTimeMillis() - e.getValue() > BREAK_WINDOW_MS);
-        }
-    }
-
-    /** Called when a new ground ItemEntity is spawned (no player context available). */
     public void onItemEntitySpawn(ItemStack stack) {
         if (stack.isEmpty()) return;
-
-        // Exact attribution: this entity's uid was just dropped by a known player.
-        UUID uid = identityManager.getIdentity(stack);
-        if (uid != null && expectedDropUids.remove(uid.toString()) != null) {
-            return; // DROP already recorded by onDrop; nothing more to do.
-        }
-
-        // Otherwise attribute to the most recent breaker within the window.
-        String source = "DROP";
-        UUID creator = null;
-        UUID breaker = null;
-        long best = 0;
-        long now = System.currentTimeMillis();
-        for (Map.Entry<UUID, Long> e : lastBreakTimes.entrySet()) {
-            if (now - e.getValue() < BREAK_WINDOW_MS && e.getValue() > best) {
-                best = e.getValue();
-                breaker = e.getKey();
-            }
-        }
-        if (breaker != null) {
-            source = "BREAK";
-            creator = breaker;
-            lastBreakTimes.remove(breaker);
-        }
-        identityManager.ensureIdentity(stack, source, creator, null);
+        String uid = identityManager.ensureIdentity(stack, "UNKNOWN", null, null).toString();
+        if (movementTracker != null) movementTracker.noteSinkDrop(uid);
+        identityManager.ledger().setOwnerLocation(uid, "ground", "ground");
+        identityManager.ledger().updateCount(uid, stack.getCount());
     }
 
-    /** Drops all per-player attribution state on logout. */
-    public void forgetPlayer(UUID uuid) {
-        lastBreakTimes.remove(uuid);
+    public void groundMerge(UUID donor, ItemStack result, int remaining, int moved) {
+        if (donor == null || moved <= 0) return;
+        String target = identityManager.ensureIdentity(result, "UNKNOWN", null, null).toString();
+        String source = donor.toString();
+        if (source.equals(target)) return;
+        var ledger = identityManager.ledger();
+        ledger.addParent(target, source);
+        ledger.updateCount(target, result.getCount());
+        ledger.updateCount(source, remaining);
+        if (remaining == 0) ledger.setStatus(source, "MERGED");
+        ledger.recordEvent(ItemMovementEvent.of(source, ItemAction.MERGE, identityManager.itemId(result),
+                moved, null, source, target, "ground"));
     }
 
-    private void pruneExpectedDrops() {
-        long cutoff = System.currentTimeMillis() - DROP_MEMORY_MS;
-        Iterator<Map.Entry<String, Long>> it = expectedDropUids.entrySet().iterator();
-        while (it.hasNext()) {
-            if (it.next().getValue() < cutoff) it.remove();
-        }
+    public void destroyed(ItemStack stack) {
+        var uid = identityManager.getIdentity(stack);
+        if (uid == null) return;
+        var ledger = identityManager.ledger();
+        ledger.updateCount(uid.toString(), 0);
+        ledger.setStatus(uid.toString(), "DESTROYED");
+        ledger.recordEvent(ItemMovementEvent.of(uid.toString(), ItemAction.DESTROYED, identityManager.itemId(stack),
+                stack.getCount(), null, "ground", null, "ground"));
     }
 }

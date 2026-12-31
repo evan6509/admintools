@@ -26,6 +26,28 @@ public class ItemLogicTestRunner {
         ConfigManagerTest.run();
         AntiXrayCompatibilityTest.run();
         AntiXrayConfigTest.run();
+        var readiness = new com.echubbuck.admintools.antixray.util.ActionReadiness();
+        var actions = new java.util.ArrayDeque<java.util.function.Consumer<String>>();
+        var ready = new java.util.concurrent.atomic.AtomicBoolean();
+        var calls = new java.util.ArrayList<String>();
+        actions.add(value -> {
+            readiness.flush(actions, value);
+            throw new IllegalArgumentException("callback");
+        });
+        readiness.add(() -> true);
+        actions.add(calls::add);
+        readiness.add(ready::get);
+        try {
+            readiness.flush(actions, "first");
+            throw new AssertionError("callback did not run");
+        } catch (IllegalArgumentException expected) {
+            eq("callback", expected.getMessage(), "callback failure");
+        }
+        readiness.flush(actions, "blocked");
+        isTrue(calls.isEmpty(), "unready callback ran");
+        ready.set(true);
+        readiness.flush(actions, "ready");
+        eq(List.of("ready"), calls, "reentrant queue order");
         System.out.println("[AdminTools] ALL UNIT TESTS PASSED");
     }
 
@@ -51,6 +73,8 @@ public class ItemLogicTestRunner {
                 eq(List.of(), com.echubbuck.admintools.antixray.config.ConfigValidator.problems(
                         new com.moandjiezana.toml.Toml().read(packaged)), "packaged anti-xray configuration");
             }
+            for (String invalid : List.of("engineMode = 4", "updateRadius = -1", "updateRadius = 5",
+                    "maxBlockHeight = 2147483647")) isTrue(!problems(invalid).isEmpty(), invalid);
             eq(List.of(), problems("[custom]\nenabled = false\nhiddenBlocks = []\nunrelated = 1"), "valid table");
             eq(List.of("enabled must be true or false"), problems("enabled = 1"), "wrong default");
             eq(List.of("[the_nether] enabled must be true or false"),
@@ -205,6 +229,8 @@ public class ItemLogicTestRunner {
             }
             capped.save();
             eq(101, capped.allEntries().size(), "active identities survive soft cap");
+            capped.recordEvent(ItemMovementEvent.of(terminalUid, ItemAction.ADMIN_REMOVE, "minecraft:stone",
+                    1, "Alice", "Alice", "removed", "removed"));
             capped.setStatus(terminalUid, "REMOVED");
             capped.save();
             eq(100, capped.allEntries().size(), "terminal identity pruned first");
@@ -213,6 +239,64 @@ public class ItemLogicTestRunner {
             ledger.close();
             reloaded.close();
             capped.close();
+            ItemLedger reopened = new ItemLedger(tmp.resolve("capped.json"),
+                    tmp.resolve("capped-events.jsonl"), tmp.resolve("capped-duplicates.jsonl"));
+            var archived = reopened.trace(terminalUid, 1, 10);
+            isNull(archived.entry(), "archived metadata absent");
+            eq(1, archived.history().total(), "archived history remains readable");
+            reopened.setMaxEntries(100);
+            String first = null;
+            for (int n = 0; n < 400; n++) {
+                var identity = ItemIdentity.create("CHURN", null);
+                if (n == 0) first = identity.uidString();
+                reopened.registerIdentity(identity, "minecraft:apple", 2, "ground", "ground");
+                if (n % 100 == 99) isTrue(reopened.save(), "churn checkpoint");
+            }
+            reopened.close();
+            var restored = new ItemLedger(tmp.resolve("capped.json"),
+                    tmp.resolve("capped-events.jsonl"), tmp.resolve("capped-duplicates.jsonl"));
+            eq(2, restored.entry(first).count, "cold count restored");
+            eq(500, restored.allEntries().size(), "churn preserves identities");
+            restored.close();
+
+            Path bad = tmp.resolve("bad.json");
+            for (String broken : List.of("{", "null", "{\"bad\":{}}")) {
+                Files.writeString(bad, broken);
+                try {
+                    new ItemLedger(bad, tmp.resolve("e"), tmp.resolve("d")).save();
+                    throw new AssertionError("Invalid ledger accepted");
+                } catch (IllegalStateException expected) {
+                    eq(broken, Files.readString(bad), "bad snapshot preserved");
+                    eq(broken, Files.readString(tmp.resolve("bad.json.invalid")), "quarantine preserved");
+                }
+            }
+            Path history = tmp.resolve("tail.jsonl");
+            var row = ItemMovementEvent.of(uid2, ItemAction.TRANSFER, "minecraft:apple",
+                    3, "Zoë", "Alice", "Bob", "slot");
+            Files.writeString(history, AuditFiles.JSON.toJson(row));
+            AuditFiles.append(history, row);
+            Files.writeString(history, "{partial", java.nio.file.StandardOpenOption.APPEND);
+            AuditFiles.append(history, row);
+            eq(List.of(row, row, row), AuditFiles.recent(history, ItemMovementEvent.class, 10), "tail repaired");
+            var indexed = new ItemLedger(tmp.resolve("new.json"), history, tmp.resolve("dupes"));
+            eq(3, indexed.eventPageByUid(uid2, 1, 10).total(), "indexed tail");
+            try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+                var writes = pool.submit(() -> {
+                    for (int n = 0; n < 3000; n++) indexed.recordEvent(n % 3 == 0 ? row : ItemMovementEvent.of(
+                            pagedUid, ItemAction.UNKNOWN, "minecraft:stone", n, "É", null, "B", "slot"));
+                });
+                var reads = pool.submit(() -> {
+                    for (int n = 0; n < 20; n++)
+                        isTrue(indexed.eventPageByUid(uid2, 1, 10).events().stream().allMatch(row::equals), "mixed UID");
+                });
+                writes.get();
+                reads.get();
+            }
+            eq(1003, indexed.eventPageByUid(uid2, 1, 10).total(), "concurrent append total");
+            indexed.close();
+            var restart = new ItemLedger(tmp.resolve("new.json"), history, tmp.resolve("dupes"));
+            eq(1003, restart.eventPageByUid(uid2, 100, 10).total(), "indexed restart");
+            restart.close();
         }
     }
 
@@ -238,6 +322,14 @@ public class ItemLogicTestRunner {
             isTrue(reloaded.hasPermission(player, PermissionNodes.INVSEE_EDIT), "permission persistence");
             isTrue(reloaded.remove(player, PermissionNodes.INVSEE_EDIT), "permission removal changes state");
             isTrue(!reloaded.hasPermission(player, PermissionNodes.INVSEE_EDIT), "removed permission denied");
+            Files.createDirectory(permissions.resolveSibling("permissions.json.tmp"));
+            try {
+                reloaded.remove(player, PermissionNodes.ADMINITEM_ALL);
+                throw new AssertionError("Failed save succeeded");
+            } catch (IllegalStateException expected) {
+                isTrue(reloaded.hasPermission(player, PermissionNodes.ADMINITEM_ALL), "grant unchanged");
+            }
+            Files.delete(permissions.resolveSibling("permissions.json.tmp"));
             reloaded.grant(player, PermissionNodes.ALL);
             isTrue(reloaded.hasPermission(player, PermissionNodes.ENDERSEE), "global wildcard");
         }
@@ -257,6 +349,8 @@ public class ItemLogicTestRunner {
             isTrue(!manager.getBoolean("enable_inventory_viewer", true), "reloaded config applied");
             eq(5000, manager.getInt("ledger_max_entries", 0), "missing defaults merged");
 
+            Files.writeString(path, "{\"enable_inventory_viewer\":\"yes\"}");
+            isTrue(!manager.load(), "wrong type rejected");
             Files.writeString(path, "{not valid json");
             isTrue(!manager.load(), "invalid config rejected");
             isTrue(!manager.getBoolean("enable_inventory_viewer", true), "invalid reload preserves settings");

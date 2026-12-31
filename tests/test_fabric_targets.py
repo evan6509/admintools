@@ -93,6 +93,8 @@ class FabricTargets(unittest.TestCase):
                     jar_path = module / 'build/libs' / f'admintools-{target}-{VERSION}.jar'
                     with zipfile.ZipFile(jar_path) as jar:
                         metadata = json.loads(jar.read('fabric.mod.json'))
+                        if 'icon' in metadata:
+                            self.assertIn(metadata['icon'], jar.namelist())
                         self.assertIn(config_name, metadata['mixins'])
                         config = json.loads(jar.read(config_name))
                         self.assertIn(mixin_class, config['mixins'])

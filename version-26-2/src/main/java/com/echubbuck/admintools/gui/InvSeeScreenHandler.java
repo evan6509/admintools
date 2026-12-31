@@ -3,6 +3,7 @@ package com.echubbuck.admintools.gui;
 import com.echubbuck.admintools.AdminToolsMod;
 import com.echubbuck.admintools.common.ItemAction;
 import com.echubbuck.admintools.common.ItemMovementEvent;
+import com.echubbuck.admintools.common.PermissionNodes;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
@@ -49,12 +50,12 @@ public class InvSeeScreenHandler extends ChestMenu {
             Slot replacement = new Slot(original.container, i, original.x, original.y) {
                 @Override
                 public boolean mayPlace(ItemStack stack) {
-                    return editable;
+                    return editable && InvSeeScreenHandler.this.stillValid(admin);
                 }
 
                 @Override
                 public boolean mayPickup(Player player) {
-                    return editable;
+                    return editable && InvSeeScreenHandler.this.stillValid(admin);
                 }
             };
             replacement.index = original.index;
@@ -64,13 +65,14 @@ public class InvSeeScreenHandler extends ChestMenu {
 
     @Override
     public ItemStack quickMoveStack(Player player, int index) {
-        if (!editable) return ItemStack.EMPTY;
+        if (!editable || !stillValid(player)) return ItemStack.EMPTY;
         return super.quickMoveStack(player, index);
     }
 
     @Override
     public void clicked(int slotId, int button, ContainerInput input, Player player) {
-        if (!editable || player != admin) {
+        if (!stillValid(player)) return;
+        if (!editable) {
             super.clicked(slotId, button, input, player);
             return;
         }
@@ -79,12 +81,22 @@ public class InvSeeScreenHandler extends ChestMenu {
         super.clicked(slotId, button, input, player);
         Snapshot targetAfter = snapshot(target.getInventory(), target.getScoreboardName(), "target-slot", null);
         Snapshot adminAfter = snapshot(admin.getInventory(), admin.getScoreboardName(), "admin-slot", getCarried());
-        auditChanges(targetBefore, targetAfter, adminBefore, adminAfter);
+        // A throw has no receiving inventory. The player drop hook records the ground item.
+        if (input != ContainerInput.THROW) auditChanges(targetBefore, targetAfter, adminBefore, adminAfter);
+    }
+
+    @Override
+    public void broadcastChanges() {
+        if (admin != null && stillValid(admin)) super.broadcastChanges();
     }
 
     @Override
     public boolean stillValid(Player player) {
-        return target.isAlive() && !target.hasDisconnected();
+        return player == admin && admin.isAlive() && !admin.hasDisconnected()
+                && target.isAlive() && !target.hasDisconnected()
+                && AdminToolsMod.getConfigManager().getBoolean("enable_inventory_viewer", true)
+                && (AdminToolsMod.hasAccess(admin.createCommandSourceStack(), PermissionNodes.INVSEE_EDIT)
+                || (!editable && AdminToolsMod.hasAccess(admin.createCommandSourceStack(), PermissionNodes.INVSEE)));
     }
 
     private Snapshot snapshot(net.minecraft.world.Container inventory, String owner,
@@ -132,18 +144,9 @@ public class InvSeeScreenHandler extends ChestMenu {
         correlateByItem(targetChanges, adminChanges, handledTarget, handledAdmin, true);
         correlateByItem(adminChanges, targetChanges, handledAdmin, handledTarget, false);
 
-        // Preserve an audit record even for unusual cursor/merge cases that could not pair exactly.
-        for (Map.Entry<String, Change> entry : targetChanges.entrySet()) {
-            if (handledTarget.contains(entry.getKey())) continue;
-            recordMove(entry.getKey(), entry.getValue().itemId, Math.abs(entry.getValue().delta),
-                    entry.getValue().delta < 0, entry.getValue(), null);
-        }
-        for (String uid : adminChanges.keySet()) {
-            AdminToolsMod.getItemMovementTracker().noteAdminMove(uid);
-        }
-        for (String uid : targetChanges.keySet()) {
-            AdminToolsMod.getItemMovementTracker().noteAdminMove(uid);
-        }
+        // Unpaired losses (including throws) have no observed admin destination.
+        handledAdmin.forEach(AdminToolsMod.getItemMovementTracker()::noteAdminMove);
+        handledTarget.forEach(AdminToolsMod.getItemMovementTracker()::noteAdminMove);
     }
 
     private void correlateByItem(Map<String, Change> source, Map<String, Change> destination,

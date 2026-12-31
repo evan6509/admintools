@@ -50,6 +50,10 @@ public final class ContainerTraceCommand {
 
     private static int execute(CommandSourceStack source, ServerLevel level, int x, int y, int z) {
         BlockPos pos = new BlockPos(x, y, z);
+        if (!level.isInWorldBounds(pos) || !level.hasChunkAt(pos)) {
+            source.sendFailure(Component.literal("Outside world bounds or unloaded."));
+            return 0;
+        }
         BlockEntity blockEntity = level.getBlockEntity(pos);
         ContainerAuditTracker tracker = AdminToolsMod.getContainerAuditTracker();
         ContainerKey key = blockEntity == null ? null : tracker.keyFor(blockEntity);
@@ -58,7 +62,16 @@ public final class ContainerTraceCommand {
             return 0;
         }
 
-        List<ContainerAuditEvent> events = tracker.recentFor(key, 20);
+        var server = source.getServer();
+        AdminToolsMod.getItemLedger().query(() -> tracker.recentFor(key, 20), events -> server.execute(() -> {
+            if (!AdminToolsMod.hasAccess(source, PermissionNodes.CONTAINERTRACE)) return;
+            if (events == null) source.sendFailure(Component.literal("History unavailable. Try again later."));
+            else display(source, key, events);
+        }));
+        return 1;
+    }
+
+    private static int display(CommandSourceStack source, ContainerKey key, List<ContainerAuditEvent> events) {
         source.sendSuccess(() -> Component.literal("§6--- Container Trace ---"), false);
         source.sendSuccess(() -> Component.literal("§eType: §f" + key.type()), false);
         source.sendSuccess(() -> Component.literal("§eLocation: §f" + key.dimension()

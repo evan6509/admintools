@@ -46,7 +46,7 @@ public abstract class ChunkPacketBlockControllerAntiXray implements ChunkPacketB
     private final boolean usePermission;
     private final Object2BooleanOpenHashMap<BlockState> solidGlobal = new Object2BooleanOpenHashMap<>(Block.BLOCK_STATE_REGISTRY.size());
     private final Object2BooleanOpenHashMap<BlockState> obfuscateGlobal = new Object2BooleanOpenHashMap<>(Block.BLOCK_STATE_REGISTRY.size());
-    private final LevelChunkSection[] emptyNearbyChunkSections = {EMPTY_SECTION, EMPTY_SECTION, EMPTY_SECTION, EMPTY_SECTION};
+
     // Actually these fields should be variables inside the obfuscate method but in sync mode or with SingleThreadExecutor in async mode it's okay (even without ThreadLocal)
     // If an ExecutorService with multiple threads is used, ThreadLocal must be used here
     private final ThreadLocal<int[]> presetBlockStateBits = ThreadLocal.withInitial(() -> new int[getPresetBlockStatesLength()]);
@@ -102,24 +102,54 @@ public abstract class ChunkPacketBlockControllerAntiXray implements ChunkPacketB
             return;
         }
 
-        if (chunkPacketInfo.getChunk().getLevel() instanceof ServerLevel serverLevel) {
+        try {
+            prepare(chunkPacket, antiXrayInfo);
+        } catch (RuntimeException failure) {
+            antiXrayInfo.complete();
+            AntiXray.LOGGER.error("Failed to prepare chunk obfuscation", failure);
+        }
+    }
+
+    private void prepare(ClientboundLevelChunkWithLightPacket chunkPacket, ChunkPacketInfoAntiXray antiXrayInfo) {
+        if (antiXrayInfo.getChunk().getLevel() instanceof ServerLevel serverLevel) {
             if (!serverLevel.getServer().isSameThread()) {
-                serverLevel.getServer().execute(() -> modifyBlocks(chunkPacket, chunkPacketInfo));
+                antiXrayInfo.dispatch(serverLevel.getServer(), () -> modifyBlocks(chunkPacket, antiXrayInfo));
                 return;
             }
         }
 
-        LevelChunk chunk = chunkPacketInfo.getChunk();
+        LevelChunk chunk = antiXrayInfo.getChunk();
         int x = chunk.getPos().x();
         int z = chunk.getPos().z();
         ServerChunkCache chunkCache = ((ServerLevel) chunk.getLevel()).getChunkSource();
-        antiXrayInfo.setNearbyChunks(
+        ChunkAccess[] neighbors = {
             getChunkAccess(chunkCache, x - 1, z),
             getChunkAccess(chunkCache, x + 1, z),
             getChunkAccess(chunkCache, x, z - 1),
             getChunkAccess(chunkCache, x, z + 1)
-        );
-        Util.backgroundExecutor().execute((Runnable) chunkPacketInfo);
+        };
+        // Only the six touching faces can affect the captured packet. No live
+        // section or mutable palette is consulted by the worker.
+        for (int i = 0; i < chunk.getSectionsCount(); i++) {
+            if (!antiXrayInfo.isWritten(i) || antiXrayInfo.getPresetValues(i) == null) continue;
+            boolean[][] faces = new boolean[6][256];
+            for (int side = 0; side < 6; side++) {
+                int index = i + (side == 4 ? -1 : side == 5 ? 1 : 0);
+                ChunkAccess source = side < 4 ? neighbors[side] : chunk;
+                LevelChunkSection section = source == null || index < 0 || index >= source.getSectionsCount()
+                        ? null : source.getSections()[index];
+                for (int row = 0; row < 16; row++) {
+                    for (int col = 0; col < 16; col++) {
+                        int bx = side == 0 ? 15 : side == 1 ? 0 : col;
+                        int by = side == 4 ? 15 : side == 5 ? 0 : row;
+                        int bz = side == 2 ? 15 : side == 3 ? 0 : side < 2 ? col : row;
+                        faces[side][row * 16 + col] = isTransparent(section, bx, by, bz);
+                    }
+                }
+            }
+            antiXrayInfo.setFaces(i, faces);
+        }
+        antiXrayInfo.dispatch(Util.backgroundExecutor(), antiXrayInfo);
     }
 
     private ChunkAccess getChunkAccess(ServerChunkCache chunkCache, int chunkX, int chunkZ) {
@@ -188,7 +218,7 @@ public abstract class ChunkPacketBlockControllerAntiXray implements ChunkPacketB
         // bitStorageReader, bitStorageWriter and nearbyChunkSections could also be reused (with ThreadLocal if necessary) but it's not worth it
         BitStorageReader bitStorageReader = new BitStorageReader();
         BitStorageWriter bitStorageWriter = new BitStorageWriter();
-        LevelChunkSection[] nearbyChunkSections = new LevelChunkSection[4];
+
         LevelChunk chunk = chunkPacketInfoAntiXray.getChunk();
         Level level = chunk.getLevel();
         int maxChunkSectionIndex = Math.min((maxBlockHeight >> 4) - chunk.getMinSectionY(), chunk.getSectionsCount() - 1);
@@ -197,6 +227,7 @@ public abstract class ChunkPacketBlockControllerAntiXray implements ChunkPacketB
 
         for (int chunkSectionIndex = 0; chunkSectionIndex <= maxChunkSectionIndex; chunkSectionIndex++) {
             if (chunkPacketInfoAntiXray.isWritten(chunkSectionIndex) && chunkPacketInfoAntiXray.getPresetValues(chunkSectionIndex) != null) {
+                boolean[][] faces = chunkPacketInfoAntiXray.faces(chunkSectionIndex);
                 int[] presetBlockStateBitsTemp;
 
                 if (chunkPacketInfoAntiXray.getPalette(chunkSectionIndex) instanceof GlobalPalette) {
@@ -208,8 +239,7 @@ public abstract class ChunkPacketBlockControllerAntiXray implements ChunkPacketB
                         ? presetBlockStateBits : new int[presetBlockStates.length];
 
                     for (int i = 0; i < presetBlockStateBitsTemp.length; i++) {
-                        // This is thread safe because we only request IDs that are guaranteed to be in the palette and are visible
-                        // For more details see the comments in the readPalette method
+                        // Resolve against the packet-local palette copy.
                         presetBlockStateBitsTemp[i] = chunkPacketInfoAntiXray.getPalette(chunkSectionIndex).idFor(presetBlockStates[i], PaletteResize.noResizeExpected());
                     }
                 }
@@ -225,26 +255,19 @@ public abstract class ChunkPacketBlockControllerAntiXray implements ChunkPacketB
                     readPalette(chunkPacketInfoAntiXray.getPalette(chunkSectionIndex), solid, solidGlobal);
                     readPalette(chunkPacketInfoAntiXray.getPalette(chunkSectionIndex), obfuscate, obfuscateGlobal);
                     // Read the blocks of the upper layer of the chunk section below if it exists
-                    LevelChunkSection belowChunkSection = null;
-                    boolean skipFirstLayer = chunkSectionIndex == 0 || (belowChunkSection = chunk.getSections()[chunkSectionIndex - 1]) == EMPTY_SECTION;
-
                     for (int z = 0; z < 16; z++) {
                         for (int x = 0; x < 16; x++) {
                             current[z][x] = true;
-                            next[z][x] = skipFirstLayer || isTransparent(belowChunkSection, x, 15, z);
+                            next[z][x] = faces[4][z * 16 + x];
                         }
                     }
 
                     // Abuse the obfuscateLayer method to read the blocks of the first layer of the current chunk section
                     bitStorageWriter.setBits(0);
-                    obfuscateLayer(-1, bitStorageReader, bitStorageWriter, solid, obfuscate, presetBlockStateBitsTemp, current, next, nextNext, emptyNearbyChunkSections, layerIntSupplier(numberOfBlocks));
+                    obfuscateLayer(-1, bitStorageReader, bitStorageWriter, solid, obfuscate, presetBlockStateBitsTemp, current, next, nextNext, null, layerIntSupplier(numberOfBlocks));
                 }
 
                 bitStorageWriter.setBits(chunkPacketInfoAntiXray.getBits(chunkSectionIndex));
-                nearbyChunkSections[0] = chunkPacketInfoAntiXray.getNearbyChunks()[0] == null ? EMPTY_SECTION : chunkPacketInfoAntiXray.getNearbyChunks()[0].getSections()[chunkSectionIndex];
-                nearbyChunkSections[1] = chunkPacketInfoAntiXray.getNearbyChunks()[1] == null ? EMPTY_SECTION : chunkPacketInfoAntiXray.getNearbyChunks()[1].getSections()[chunkSectionIndex];
-                nearbyChunkSections[2] = chunkPacketInfoAntiXray.getNearbyChunks()[2] == null ? EMPTY_SECTION : chunkPacketInfoAntiXray.getNearbyChunks()[2].getSections()[chunkSectionIndex];
-                nearbyChunkSections[3] = chunkPacketInfoAntiXray.getNearbyChunks()[3] == null ? EMPTY_SECTION : chunkPacketInfoAntiXray.getNearbyChunks()[3].getSections()[chunkSectionIndex];
 
                 // Obfuscate all layers of the current chunk section except the upper one
                 for (int y = 0; y < 15; y++) {
@@ -252,15 +275,13 @@ public abstract class ChunkPacketBlockControllerAntiXray implements ChunkPacketB
                     current = next;
                     next = nextNext;
                     nextNext = temp;
-                    obfuscateLayer(y, bitStorageReader, bitStorageWriter, solid, obfuscate, presetBlockStateBitsTemp, current, next, nextNext, nearbyChunkSections, layerIntSupplier(numberOfBlocks));
+                    obfuscateLayer(y, bitStorageReader, bitStorageWriter, solid, obfuscate, presetBlockStateBitsTemp, current, next, nextNext, faces, layerIntSupplier(numberOfBlocks));
                 }
 
                 // Check if the chunk section above doesn't need obfuscation
                 if (chunkSectionIndex == maxChunkSectionIndex || !chunkPacketInfoAntiXray.isWritten(chunkSectionIndex + 1) || chunkPacketInfoAntiXray.getPresetValues(chunkSectionIndex + 1) == null) {
                     // If so, obfuscate the upper layer of the current chunk section by reading blocks of the first layer from the chunk section above if it exists
-                    LevelChunkSection aboveChunkSection;
-
-                    if (chunkSectionIndex != chunk.getSectionsCount() - 1 && (aboveChunkSection = chunk.getSections()[chunkSectionIndex + 1]) != EMPTY_SECTION) {
+                    if (chunkSectionIndex != chunk.getSectionsCount() - 1) {
                         boolean[][] temp = current;
                         current = next;
                         next = nextNext;
@@ -268,7 +289,7 @@ public abstract class ChunkPacketBlockControllerAntiXray implements ChunkPacketB
 
                         for (int z = 0; z < 16; z++) {
                             for (int x = 0; x < 16; x++) {
-                                if (isTransparent(aboveChunkSection, x, 0, z)) {
+                                if (faces[5][z * 16 + x]) {
                                     current[z][x] = true;
                                 }
                             }
@@ -277,7 +298,7 @@ public abstract class ChunkPacketBlockControllerAntiXray implements ChunkPacketB
                         // There is nothing to read anymore
                         bitStorageReader.setBits(0);
                         solid[0] = true;
-                        obfuscateLayer(15, bitStorageReader, bitStorageWriter, solid, obfuscate, presetBlockStateBitsTemp, current, next, nextNext, nearbyChunkSections, layerIntSupplier(numberOfBlocks));
+                        obfuscateLayer(15, bitStorageReader, bitStorageWriter, solid, obfuscate, presetBlockStateBitsTemp, current, next, nextNext, faces, layerIntSupplier(numberOfBlocks));
                     }
                 } else {
                     // If not, initialize the reader and other stuff for the chunk section above to obfuscate the upper layer of the current chunk section
@@ -289,7 +310,7 @@ public abstract class ChunkPacketBlockControllerAntiXray implements ChunkPacketB
                     current = next;
                     next = nextNext;
                     nextNext = temp;
-                    obfuscateLayer(15, bitStorageReader, bitStorageWriter, solid, obfuscate, presetBlockStateBitsTemp, current, next, nextNext, nearbyChunkSections, layerIntSupplier(numberOfBlocks));
+                    obfuscateLayer(15, bitStorageReader, bitStorageWriter, solid, obfuscate, presetBlockStateBitsTemp, current, next, nextNext, faces, layerIntSupplier(numberOfBlocks));
                 }
 
                 bitStorageWriter.flush();
@@ -297,7 +318,7 @@ public abstract class ChunkPacketBlockControllerAntiXray implements ChunkPacketB
         }
     }
 
-    private void obfuscateLayer(int y, BitStorageReader bitStorageReader, BitStorageWriter bitStorageWriter, boolean[] solid, boolean[] obfuscate, int[] presetBlockStateBits, boolean[][] current, boolean[][] next, boolean[][] nextNext, LevelChunkSection[] nearbyChunkSections, IntSupplier random) {
+    private void obfuscateLayer(int y, BitStorageReader bitStorageReader, BitStorageWriter bitStorageWriter, boolean[] solid, boolean[] obfuscate, int[] presetBlockStateBits, boolean[][] current, boolean[][] next, boolean[][] nextNext, boolean[][] faces, IntSupplier random) {
         int bits;
         for (int z = 0; z <= 15; z++) {
             for (int x = 0; x <= 15; x++) {
@@ -310,10 +331,10 @@ public abstract class ChunkPacketBlockControllerAntiXray implements ChunkPacketB
                     if (z < 15) next[z + 1][x] = true;
                 } else {
                     // Check neighbouring chunks
-                    boolean negX = x == 0 && isTransparent(nearbyChunkSections[0], 15, y, z);
-                    boolean posX = x == 15 && isTransparent(nearbyChunkSections[1], 0, y, z);
-                    boolean negZ = z == 0 && isTransparent(nearbyChunkSections[2], x, y, 15);
-                    boolean posZ = z == 15 && isTransparent(nearbyChunkSections[3], x, y, 0);
+                    boolean negX = x == 0 && (faces == null || faces[0][y * 16 + z]);
+                    boolean posX = x == 15 && (faces == null || faces[1][y * 16 + z]);
+                    boolean negZ = z == 0 && (faces == null || faces[2][y * 16 + x]);
+                    boolean posZ = z == 15 && (faces == null || faces[3][y * 16 + x]);
                     if (current[z][x] || negX || posX || negZ || posZ) {
                         bitStorageWriter.skip();
                     } else {
@@ -332,28 +353,11 @@ public abstract class ChunkPacketBlockControllerAntiXray implements ChunkPacketB
             return true;
         }
 
-        try {
-            return !solidGlobal.getOrDefault(chunkSection.getBlockState(x, y, z), false);
-        } catch (MissingPaletteEntryException e) {
-            // Race condition / visibility issue / no happens-before relationship
-            // We don't care and treat the block as transparent
-            // Internal implementation details of PalettedContainer, LinearPalette, HashMapPalette, CrudeIncrementalIntIdentityHashBiMap, ... guarantee us that no (other) exceptions will occur
-            return true;
-        }
+        return !solidGlobal.getOrDefault(chunkSection.getBlockState(x, y, z), false);
     }
 
     private void readPalette(Palette<BlockState> palette, boolean[] temp, Object2BooleanOpenHashMap<BlockState> global) {
-        try {
-            for (int i = 0; i < palette.getSize(); i++) {
-                temp[i] = global.getOrDefault(palette.valueFor(i), false);
-            }
-        } catch (MissingPaletteEntryException e) {
-            // Race condition / visibility issue / no happens-before relationship
-            // We don't care because we at least see the state as it was when the chunk packet was created
-            // Internal implementation details of PalettedContainer, LinearPalette, HashMapPalette, CrudeIncrementalIntIdentityHashBiMap, ... guarantee us that no (other) exceptions will occur until we have all the data that we need here
-            // Since all palettes have a fixed initial maximum size and there is no internal restructuring and no values are removed from palettes, we are also guaranteed to see the data
-        }
-
+        for (int i = 0; i < palette.getSize(); i++) temp[i] = global.getOrDefault(palette.valueFor(i), false);
     }
 
     public IntSupplier layerIntSupplier(int numberOfBlocks) {

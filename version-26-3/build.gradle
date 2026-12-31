@@ -15,11 +15,13 @@ loom {
     }
     runs {
         gametest {
+            runDir "build/gametest/standard-${System.nanoTime()}"
             // Runs the @GameTest methods in com.echubbuck.admintools.test.
             server()
             vmArg "-Dfabric-api.gametest"
         }
         gametestBlindstone {
+            runDir "build/gametest/blindstone-${System.nanoTime()}"
             // Same tests beside a stand-in mod using Blindstone's ID: anti-xray must not load.
             server()
             vmArg "-Dfabric-api.gametest"

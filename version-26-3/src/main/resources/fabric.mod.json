@@ -7,7 +7,6 @@
     "authors": ["echubbuck"],
     "contact": {},
     "license": "MIT",
-    "icon": "assets/admintools/icon.png",
     "environment": "server",
     "entrypoints": {
         "main": ["com.echubbuck.admintools.AdminToolsMod"],
