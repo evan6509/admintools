@@ -1,0 +1,9 @@
+apply from: rootProject.file("gradle/fabric.gradle")
+
+// The 26.4 releases share adapters and reuse 26.3's drop and chunk-packet hooks.
+sourceSets.main {
+    java.srcDirs += ["../version-26-3/src/main/java", "../version-26-4/src/main/java"]
+    java.exclude "**/PlayerItemMixin.java", "**/ClientboundLevelChunkWithLightPacketMixin.java"
+    resources.srcDir "../version-26-3/src/main/resources"
+    resources.exclude "admintools.mixins.json", "admintools-antixray.mixins.json"
+}

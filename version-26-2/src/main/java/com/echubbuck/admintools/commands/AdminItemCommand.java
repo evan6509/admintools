@@ -22,24 +22,23 @@ public class AdminItemCommand {
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher, CommandBuildContext context) {
         var give = Commands.literal("give")
-                .requires(src -> AdminToolsMod.hasAccess(src, PermissionNodes.ADMINITEM_GIVE))
+                .requires(CommandCompat.hasAny(PermissionNodes.ADMINITEM_GIVE))
                 .then(Commands.argument("player", EntityArgument.player())
-                        .then(Commands.argument("item", ItemArgument.item(context))
+                        .then(Commands.argument("item", CommandCompat.item(context))
                                 .executes(ctx -> give(ctx, 1))
-                                .then(Commands.argument("count", IntegerArgumentType.integer(1, 99))
+                                .then(Commands.argument("count", CommandCompat.integer(1, 99))
                                         .executes(ctx -> give(ctx, IntegerArgumentType.getInteger(ctx, "count"))))));
 
         var remove = Commands.literal("remove")
-                .requires(src -> AdminToolsMod.hasAccess(src, PermissionNodes.ADMINITEM_REMOVE))
+                .requires(CommandCompat.hasAny(PermissionNodes.ADMINITEM_REMOVE))
                 .then(Commands.argument("player", EntityArgument.player())
-                        .then(Commands.argument("item", ItemArgument.item(context))
+                        .then(Commands.argument("item", CommandCompat.item(context))
                                 .executes(ctx -> remove(ctx, 1))
-                                .then(Commands.argument("count", IntegerArgumentType.integer(1, 99))
+                                .then(Commands.argument("count", CommandCompat.integer(1, 99))
                                         .executes(ctx -> remove(ctx, IntegerArgumentType.getInteger(ctx, "count"))))));
 
         dispatcher.register(Commands.literal("adminitem")
-                .requires(src -> AdminToolsMod.hasAccess(src, PermissionNodes.ADMINITEM_GIVE)
-                        || AdminToolsMod.hasAccess(src, PermissionNodes.ADMINITEM_REMOVE))
+                .requires(CommandCompat.hasAny(PermissionNodes.ADMINITEM_GIVE, PermissionNodes.ADMINITEM_REMOVE))
                 .then(give)
                 .then(remove));
     }

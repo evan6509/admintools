@@ -11,3 +11,5 @@ rootProject.name = "admintools"
 include("version-26-2")
 include("paper-26-2")
 include("version-26-3")
+include("version-26-4")
+include("version-26-4-1")

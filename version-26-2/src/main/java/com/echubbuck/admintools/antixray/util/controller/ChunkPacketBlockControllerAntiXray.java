@@ -13,8 +13,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.server.level.*;
-import net.minecraft.server.permissions.Permission;
-import net.minecraft.server.permissions.PermissionLevel;
+import net.minecraft.server.permissions.Permissions;
 import net.minecraft.util.Util;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
@@ -79,7 +78,8 @@ public abstract class ChunkPacketBlockControllerAntiXray implements ChunkPacketB
 
     @Override
     public boolean shouldModify(ServerPlayer player) {
-        return !this.usePermission || (!player.permissions().hasPermission(new Permission.HasCommandLevel(PermissionLevel.OWNERS)) && !AntiXray.INSTANCE.hasBypassPermission(player));
+        return !this.usePermission || (!player.permissions().hasPermission(Permissions.COMMANDS_OWNER)
+                && !AntiXray.INSTANCE.hasBypassPermission(player));
     }
 
     @Override

@@ -6,7 +6,6 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.MenuType;
-import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
 public class EnderSeeScreenHandler extends AbstractContainerMenu {
@@ -21,7 +20,7 @@ public class EnderSeeScreenHandler extends AbstractContainerMenu {
         for (int i = 0; i < 27; i++) {
             int slotX = 8 + (i % 9) * 18;
             int slotY = 18 + (i / 9) * 18;
-            addSlot(new Slot(enderChest, i, slotX, slotY) {
+            addSlot(new ViewerSlot(enderChest, i, slotX, slotY) {
                 @Override
                 public boolean mayPlace(ItemStack stack) { return false; }
 
@@ -30,11 +29,7 @@ public class EnderSeeScreenHandler extends AbstractContainerMenu {
             });
         }
 
-        for (int i = 0; i < 3; i++)
-            for (int j = 0; j < 9; j++)
-                addSlot(new Slot(adminInventory, j + i * 9 + 9, 8 + j * 18, 140 + i * 18));
-        for (int i = 0; i < 9; i++)
-            addSlot(new Slot(adminInventory, i, 8 + i * 18, 198));
+        addStandardInventorySlots(adminInventory, 8, 140);
     }
 
     @Override

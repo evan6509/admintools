@@ -1,19 +1,24 @@
 # AdminTools
 
-Server-authoritative admin tools for Minecraft 26.2/26.3 on Fabric and 26.2 on Paper. View
-player inventories and ender chests in vanilla GUIs, manage per-player command
-access, and audit item and container movement.
+Server-authoritative admin tools for Minecraft 26.2, 26.3, 26.4 and 26.4.1 on Fabric
+and 26.2 on Paper. View player inventories and ender chests in vanilla GUIs,
+manage per-player command access, and audit item and container movement.
 
 ## Supported versions
 
 | Module | Platform | Minecraft | Java | Platform version |
 |---|---|---|---|---|
 | `version-26-2` | Fabric | 26.2 | 25 | Loader >= 0.19.3, Fabric API >= 0.154.2 |
-| `version-26-3` | Fabric (review branch) | 26.3 | 25 | Loader >= 0.19.3, Fabric API >= 0.163.0 |
+| `version-26-3` | Fabric | 26.3 | 25 | Loader >= 0.19.3, Fabric API >= 0.163.0 |
+| `version-26-4` | Fabric | 26.4 | 25 | Loader >= 0.20.1, Fabric API >= 0.169.4 |
+| `version-26-4-1` | Fabric | 26.4.1 | 25 | Loader >= 0.20.1, Fabric API >= 0.170.1 |
 | `paper-26-2` | Paper | 26.2 | 25 | Paper API 26.2 build 121 |
 
-The current published **v1.0.0 release contains only Fabric 26.2 and Paper 26.2 artifacts**.
-Fabric 26.3 is available as source on this review branch and is not yet released.
+Each Fabric JAR requires the exact Minecraft version in its filename.
+As of 2026-12-27, [Paper's API
+repository](https://repo.papermc.io/repository/maven-public/io/papermc/paper/paper-api/maven-metadata.xml)
+lists only alpha builds for 26.4 and alpha or beta builds for 26.4.1.
+The Paper module still targets stable 26.2.
 
 The modules build server JARs. Install exactly one artifact for
 the server platform; clients do not install AdminTools.
@@ -24,7 +29,7 @@ the server platform; clients do not install AdminTools.
 |---|---|---|---|
 | Player inventory viewer | `/invsee <player> [edit]` | `admintools.invsee` | Fabric, Paper |
 | Ender chest viewer | `/endersee <player>` | `admintools.endersee` | Fabric, Paper |
-| Per-player command access | `/adminaccess grant\|remove\|list` | Operator | Fabric, Paper |
+| Per-player command access | `/adminaccess grant\|remove\|list` | OP4 on Fabric, operator on Paper | Fabric, Paper |
 | Item identity and audit | `/itemtrace <uuid> [page]` | `admintools.itemtrace` | Fabric, Paper* |
 | Admin item give/remove | `/adminitem give\|remove <player> <item> [count]` | `admintools.adminitem.*` | Fabric, Paper |
 | Container audit | `/containertrace <x> <y> <z> [dimension/world]` | `admintools.containertrace` | Fabric, Paper |
@@ -34,8 +39,10 @@ the server platform; clients do not install AdminTools.
   inventory; with `edit` (or `invsee_edit_mode` in config) it is writable and
   each item move is attributed to the administrator in the audit log.
 - `/endersee` opens a 27-slot single-chest GUI, read-only.
-- `/adminaccess` grants AdminTools command permissions directly to player UUIDs;
-  OP4 always retains full access.
+- `/adminaccess` grants permissions by player UUID. On Fabric, only operator
+  level 4 (OP4) can manage grants, run `/admintools reload` and receive
+  duplicate-item alerts. OP4 bypasses per-player grants. Lower operator
+  levels need grants for viewer, trace and item commands.
 
 ### Fabric item identity
 
@@ -94,7 +101,7 @@ compatible. Configuration is per dimension and supports three modes:
 - Mode `3` uses layered randomization and is recommended for slower client
   connections.
 
-It is on by default in the Overworld and Nether of both Fabric versions. Ores
+It is on by default in the Overworld and Nether on all Fabric versions. Ores
 exposed to caves are sent as normal, and chests are never hidden.
 
 When `usePermission` is enabled, OP level 4 bypasses obfuscation and other
@@ -129,7 +136,7 @@ Paper's internal implementation.
 | `enable_container_audit` | `true` | Log player-opened chests, barrels, and shulker boxes |
 
 Per-player grants live in `config/admintools/permissions.json`.
-Run `/admintools reload` as OP4 to validate and apply the AdminTools files without restarting.
+Run `/admintools reload` as OP4 on Fabric or as a Paper operator to apply changes without restarting.
 
 Fabric anti-xray settings live in `config/admintools/antixray.toml`. The file is
 created with overworld mode `3`, Nether mode `1`, and anti-xray disabled by
@@ -149,49 +156,47 @@ Available `/adminaccess` permission nodes:
 - `admintools.adminitem.give`, `admintools.adminitem.remove`, and
   `admintools.adminitem.*`
 - `admintools.antixray.bypass` (Fabric, when `usePermission = true`)
-- `admintools.*` for every AdminTools command
+- `admintools.*` for all grantable nodes, including the Fabric anti-xray bypass.
+  This excludes `/adminaccess` and `/admintools reload`.
 
 ## Building
 
-Requires the Gradle wrapper (Gradle 9.5.1, Loom 1.17.14):
+Use the Gradle 9.9.4 wrapper with Java 25 and Loom 1.20.2.
 
 ```bash
 ./gradlew :version-26-2:build   # Fabric 26.2
-./gradlew :version-26-3:build   # Fabric 26.3 (review branch)
+./gradlew :version-26-3:build   # Fabric 26.3
+./gradlew :version-26-4:build   # Fabric 26.4
+./gradlew :version-26-4-1:build # Fabric 26.4.1
 ./gradlew :paper-26-2:build     # Paper
 ```
 
-Artifacts:
+Local builds use version `1.0.0` by default.
 
 - `version-26-2/build/libs/admintools-26.2-1.0.0.jar`
-- `version-26-3/build/libs/admintools-26.3-1.0.0.jar` (unreleased)
+- `version-26-3/build/libs/admintools-26.3-1.0.0.jar`
+- `version-26-4/build/libs/admintools-26.4-1.0.0.jar`
+- `version-26-4-1/build/libs/admintools-26.4.1-1.0.0.jar`
 - `paper-26-2/build/libs/admintools-paper-26.2-1.0.0.jar`
 
 ## Testing
 
-```bash
-./gradlew :version-26-2:runUnitTests   # dependency-free logic tests
-./gradlew :version-26-2:runGametest    # @GameTest suite
-./gradlew :version-26-3:runUnitTests
-./gradlew :version-26-3:runGametest
-./gradlew :version-26-3:runGametestBlindstone # same suite beside a stand-in Blindstone (also 26.2)
-./gradlew :paper-26-2:build           # Paper compile/package check
-python3 tests/test_fabric_targets.py
-python3 tests/test_fabric_targets.py --jars # after building both Fabric jars
-```
-
 Use Java 25 and append `--no-daemon --max-workers=1` for sequential verification.
 
-### Verification status (2026-10-24)
+```bash
+./gradlew build runUnitTests                 # all Fabric targets and Paper tests
+python3 tests/test_fabric_targets.py
+python3 tests/test_fabric_targets.py --jars  # after building all Fabric jars
+./gradlew runGametest                        # each Fabric version
+./gradlew runGametestBlindstone              # same suites with an empty mod using Blindstone's ID
+```
 
-- The rerun Gradle build passed for Fabric 26.2, Fabric 26.3, and Paper 26.2.
-- The Fabric GameTest suites passed all 17 required tests on 26.2 and all 18 on
-  26.3. The 26.3-specific suite exercises a player drop and verifies one `DROP`
-  ledger event with the item UID preserved.
-- Both production Fabric JARs passed metadata and test-code exclusion checks.
-- These GameTests use a disposable harness. No connected vanilla-client or
-  manual gameplay smoke test was performed for this branch build. The 26.3
-  artifact remains unreleased and is not part of public v1.0.0.
+Prefix a task with its module for a single version, for example
+`./gradlew :version-26-4:runGametest`. The 26.4 and 26.4.1 suites cover command
+parsing and permissions, giving and removing items, viewer slot sections,
+registry sync, container audits and anti-xray. The Blindstone stand-in verifies
+that the integrated engine stays unloaded. Connected-client gameplay and
+interoperability with the full Blindstone mod still require manual testing.
 
 Do not accept the EULA or run the manual server as part of automated verification.
 

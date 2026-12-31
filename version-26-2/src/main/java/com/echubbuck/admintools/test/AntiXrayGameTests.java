@@ -9,6 +9,7 @@ import com.echubbuck.admintools.antixray.interfaces.IPacket;
 import com.echubbuck.admintools.antixray.util.ChunkPacketInfoAntiXray;
 import com.echubbuck.admintools.antixray.util.EngineMode;
 import com.echubbuck.admintools.antixray.util.controller.ChunkPacketBlockControllerAntiXray;
+import com.echubbuck.admintools.common.PermissionNodes;
 import com.moandjiezana.toml.Toml;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -210,12 +211,20 @@ public class AntiXrayGameTests {
         NameAndId id = new NameAndId(player.getGameProfile());
         withConfig(level, "usePermission = true\n" + HIDE, () -> {
             var controller = ((ILevel) level).getChunkPacketBlockController();
+            var grants = AdminToolsMod.getPermissionManager();
             try {
                 players.op(id, Optional.of(LevelBasedPermissionSet.GAMEMASTER), Optional.empty());
                 helper.assertTrue(controller.shouldModify(player), "OP level 2 bypassed anti-xray");
+                players.op(id, Optional.of(LevelBasedPermissionSet.ADMIN), Optional.empty());
+                helper.assertTrue(controller.shouldModify(player), "OP level 3 bypassed anti-xray");
+                grants.grant(player.getUUID(), PermissionNodes.ANTIXRAY_BYPASS);
+                helper.assertTrue(!controller.shouldModify(player), "explicit anti-xray bypass did not apply");
+                grants.remove(player.getUUID(), PermissionNodes.ANTIXRAY_BYPASS);
+                helper.assertTrue(controller.shouldModify(player), "revoked anti-xray bypass still applied");
                 players.op(id, Optional.of(LevelBasedPermissionSet.OWNER), Optional.empty());
                 helper.assertTrue(!controller.shouldModify(player), "OP level 4 did not bypass anti-xray");
             } finally {
+                grants.remove(player.getUUID(), PermissionNodes.ANTIXRAY_BYPASS);
                 players.deop(id);
             }
         });
