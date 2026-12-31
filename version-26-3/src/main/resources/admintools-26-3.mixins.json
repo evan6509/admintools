@@ -9,6 +9,8 @@
         "RegistrySyncCompatibilityMixin",
         "ItemStackMatchingMixin",
         "ItemStackSplitMixin",
+        "QuickCraftMixin",
+        "ResultSlotMixin",
         "PlayerItemMixin26_3",
         "ItemEntityMixin",
         "BlockItemPlaceMixin",

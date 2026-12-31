@@ -1,11 +1,16 @@
 package com.echubbuck.admintools.paper;
 
+import com.echubbuck.admintools.common.ItemLedger;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.*;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.persistence.PersistentDataType;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
@@ -90,15 +95,27 @@ class ViewerTransactionTest {
     }
 
     private void queueDrag(ViewerFixture f, Player admin, Map<Integer, ItemStack> changes) {
-        ItemStack old = PaperTestSupport.item(Material.DIAMOND, 4);
-        // Faithfully model Paper: new cursor during the event; old cursor restored after DENY.
-        var event = new InventoryDragEvent(admin.getOpenInventory(), null, old, false, changes);
-        admin.setItemOnCursor(null);
+        queueDrag(f, admin, PaperTestSupport.item(Material.DIAMOND, 4), null, false, changes);
+    }
+
+    private void queueDrag(ViewerFixture f, Player admin, ItemStack old, ItemStack remainder,
+                           boolean single, Map<Integer, ItemStack> changes) {
+        // Paper installs the new cursor during the event and restores the old one after DENY.
+        var event = new InventoryDragEvent(admin.getOpenInventory(), remainder, old, single, changes);
+        admin.setItemOnCursor(remainder);
         f.viewer.onDrag(event);
         assertTrue(event.isCancelled());
-        assertNull(admin.getItemOnCursor());
+        assertEquals(remainder, admin.getItemOnCursor());
         admin.setItemOnCursor(old);
     }
+
+    private ItemStack marked(int count) {
+        ItemStack item = PaperTestSupport.item(Material.DIAMOND, count);
+        item.editPersistentDataContainer(data -> data.set(
+                new NamespacedKey("example", "kept"), PersistentDataType.STRING, "value"));
+        return item;
+    }
+
     private void runQueued(ViewerFixture f) {
         var tasks = java.util.List.copyOf(f.queued); f.queued.clear(); tasks.forEach(Runnable::run);
     }
@@ -115,6 +132,88 @@ class ViewerTransactionTest {
             assertEquals(2, count(target.getInventory().getItem(2)));
             assertEquals(2, count(admin.getInventory().getItem(9)));
             assertNull(admin.getItemOnCursor());
+        }
+    }
+
+    @Test void deferredDragAllowsFullSlotsAndKeepsMetadataAndRemainder() {
+        try (var f = new ViewerFixture()) {
+            var admin = f.player("Admin"); var target = f.player("Target");
+            target.getInventory().setItem(2, marked(63));
+            target.getInventory().setItem(3, marked(64));
+            open(f, admin, target, true);
+            ItemStack remainder = marked(6);
+            ItemStack proposal = marked(3);
+            queueDrag(f, admin, marked(13), remainder, false,
+                    Map.of(2, marked(64), 3, marked(64), 4, proposal, 36, marked(3)));
+            assertEquals(marked(13), admin.getItemOnCursor());
+            assertEquals(marked(63), target.getInventory().getItem(2));
+            assertNull(target.getInventory().getItem(4));
+            proposal.setAmount(40);
+            remainder.setAmount(40);
+            runQueued(f);
+            assertEquals(marked(64), target.getInventory().getItem(2));
+            assertEquals(marked(64), target.getInventory().getItem(3));
+            assertEquals(marked(3), target.getInventory().getItem(4));
+            assertEquals(marked(3), admin.getInventory().getItem(9));
+            assertEquals(marked(6), admin.getItemOnCursor());
+        }
+    }
+
+    @Test void deferredSingleSlotDragPreservesMetadataAndRejectsNoOps() {
+        try (var f = new ViewerFixture()) {
+            var admin = f.player("Admin"); var target = f.player("Target");
+            target.getInventory().setItem(2, marked(64));
+            open(f, admin, target, true);
+            queueDrag(f, admin, marked(5), marked(5), true, Map.of(2, marked(64)));
+            assertTrue(f.queued.isEmpty());
+            queueDrag(f, admin, marked(5), marked(4), true, Map.of(7, marked(1)));
+            runQueued(f);
+            assertEquals(marked(1), target.getInventory().getItem(7));
+            assertEquals(marked(4), admin.getItemOnCursor());
+        }
+    }
+
+    @Test void deferredOnePerSlotDragGetsSeparateObservationsWithoutChangingMetadata(@TempDir Path dir) {
+        try (var f = new ViewerFixture()) {
+            var admin = f.player("Admin"); var target = f.player("Target");
+            when(f.plugin.namespace()).thenReturn("admintools");
+            var ledger = new ItemLedger(dir.resolve("ledger.json"), dir.resolve("events.jsonl"), dir.resolve("duplicates.jsonl"));
+            var tracker = new PaperItemTracker(f.plugin, ledger, dir.resolve("state.json"));
+            try {
+                open(f, admin, target, true);
+                queueDrag(f, admin, marked(5), marked(3), true, Map.of(7, marked(1), 63, marked(1)));
+                runQueued(f);
+                f.tick();
+                f.tick();
+                assertEquals(2, ledger.allEntries().size());
+                assertTrue(ledger.duplicateAlerts().isEmpty());
+                assertEquals(marked(1), target.getInventory().getItem(7));
+                assertEquals(marked(1), admin.getInventory().getItem(0));
+                assertEquals(marked(3), admin.getItemOnCursor());
+            } finally {
+                tracker.close();
+                ledger.close();
+            }
+        }
+    }
+
+    @Test void deferredDragRechecksMetadataAndCapacityBeforeAnyWrite() {
+        for (String change : new String[]{"cursor", "slot", "capacity"}) {
+            try (var f = new ViewerFixture()) {
+                var admin = f.player("Admin"); var target = f.player("Target");
+                target.getInventory().setItem(2, marked(1));
+                open(f, admin, target, true);
+                queueDrag(f, admin, marked(5), marked(1), false, Map.of(2, marked(3), 36, marked(2)));
+                switch (change) {
+                    case "cursor" -> admin.setItemOnCursor(PaperTestSupport.item(Material.DIAMOND, 5));
+                    case "slot" -> target.getInventory().setItem(2, PaperTestSupport.item(Material.DIAMOND, 1));
+                    case "capacity" -> when(target.getInventory().getMaxStackSize()).thenReturn(2);
+                }
+                runQueued(f);
+                assertEquals(1, count(target.getInventory().getItem(2)), change);
+                assertNull(admin.getInventory().getItem(9), change);
+                assertEquals(5, count(admin.getItemOnCursor()), change);
+            }
         }
     }
 
@@ -136,7 +235,7 @@ class ViewerTransactionTest {
     }
 
     @Test void deferredDragAbortsAfterCursorChangeCloseReplacementOrTargetDeparture() {
-        for (String change : new String[]{"cursor", "close", "replace", "offline"}) {
+        for (String change : new String[]{"cursor", "close", "replace", "offline", "dead"}) {
             try (var f = new ViewerFixture()) {
                 var admin = f.player("Admin"); var target = f.player("Target");
                 open(f, admin, target, true);
@@ -146,6 +245,7 @@ class ViewerTransactionTest {
                     case "close" -> admin.closeInventory();
                     case "replace" -> f.viewer.openEnderChest(admin, target);
                     case "offline" -> when(target.isOnline()).thenReturn(false);
+                    case "dead" -> when(admin.isDead()).thenReturn(true);
                 }
                 runQueued(f);
                 assertNull(target.getInventory().getItem(2), change);
