@@ -80,7 +80,7 @@ public class ItemDuplicateDetector {
 
     private void notifyAdmins(java.util.List<? extends Player> players, String message) {
         for (Player player : players) {
-            if (player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER)) {
+            if (player.permissions().hasPermission(Permissions.COMMANDS_OWNER)) {
                 player.sendSystemMessage(Component.literal(message));
             }
         }

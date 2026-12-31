@@ -25,7 +25,7 @@ public final class AdminAccessCommand {
                 .suggests(CommandCompat.permissions());
 
         dispatcher.register(Commands.literal("adminaccess")
-                .requires(Commands.hasPermission(new PermissionCheck.Require(Permissions.COMMANDS_GAMEMASTER)))
+                .requires(Commands.hasPermission(new PermissionCheck.Require(Permissions.COMMANDS_OWNER)))
                 .then(Commands.literal("grant")
                         .then(Commands.argument("player", GameProfileArgument.gameProfile())
                                 .then(permission.executes(ctx -> change(ctx.getSource(),

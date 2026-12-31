@@ -15,7 +15,7 @@ public final class AdminToolsCommand {
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("admintools")
-                .requires(Commands.hasPermission(new PermissionCheck.Require(Permissions.COMMANDS_GAMEMASTER)))
+                .requires(Commands.hasPermission(new PermissionCheck.Require(Permissions.COMMANDS_OWNER)))
                 .then(Commands.literal("reload")
                         .executes(ctx -> {
                             boolean loaded = AdminToolsMod.reloadConfiguration(ctx.getSource().getServer());

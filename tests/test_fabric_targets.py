@@ -82,7 +82,7 @@ class FabricTargets(unittest.TestCase):
                             self.assertIn(name, names)
                         self.assertTrue(any(n.startswith('META-INF/jars/toml4j') for n in names))
                 else:
-                    tests = ['AdminToolsGameTests', 'AntiXrayGameTests']
+                    tests = ['AdminToolsGameTests', 'PermissionGameTests', 'AntiXrayGameTests']
                     if target != '26.2':
                         tests.append('AdminTools26_3GameTests')
                     if target.startswith('26.4'):
@@ -115,11 +115,13 @@ class FabricTargets(unittest.TestCase):
                 shared[target] = set(config['mixins']) - {packet}
                 self.assertEqual(shared[target], shared['26.2'])
 
-    def test_target_specific_player_drop_mixin(self):
+    def test_inventory_mixins(self):
         for target in TARGETS:
             with self.subTest(target=target):
                 mixin = 'PlayerItemMixin' + ('' if target == '26.2' else '26_3')
                 config = resource(target, mixin_configs(target)[0])
+                self.assertIn('QuickCraftMixin', config['mixins'])
+                self.assertIn('ResultSlotMixin', config['mixins'])
                 self.assertIn(mixin, config['mixins'])
                 source = module(mixin_target(target)) / 'src/main/java/com/echubbuck/admintools/mixin'
                 prediction = '' if target == '26.2' else 'Lnet/minecraft/util/Prediction;'

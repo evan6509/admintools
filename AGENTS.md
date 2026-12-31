@@ -32,9 +32,10 @@ build has the following targets.
 | Container audit | `/containertrace <x> <y> <z> [dimension]` | Shared-session audit for chests (including double chests), barrels, and shulker boxes |
 | Anti-xray | Packet obfuscation | Fabric integrates the attributed DrexHD/AntiXray engine; Paper uses its native anti-xray pipeline |
 
-Gating: viewer/trace/item commands accept their per-player permission node or
-OP4 (`Permissions.COMMANDS_GAMEMASTER`). `/adminaccess` itself requires OP4.
-Viewers are additionally toggleable via config (`enable_inventory_viewer`, etc.).
+On Fabric, viewer, trace and item commands accept their per-player permission
+node or OP4 (`Permissions.COMMANDS_OWNER`). Only OP4 can use `/adminaccess`
+and `/admintools reload` or receive duplicate alerts. Wildcard grants do not
+confer OP4. Viewers are also toggleable via config (`enable_inventory_viewer`, etc.).
 
 ### Fabric item identity system
 

@@ -68,9 +68,9 @@ public class PermissionManager {
         return false;
     }
 
-    /** OP4 and non-player command sources bypass per-player grants. */
+    /** Only owner-level command sources bypass per-player grants. */
     public boolean canUse(CommandSourceStack source, String node) {
-        if (source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER)) return true;
+        if (source.permissions().hasPermission(Permissions.COMMANDS_OWNER)) return true;
         ServerPlayer player = source.getPlayer();
         return player != null && hasPermission(player.getUUID(), node);
     }

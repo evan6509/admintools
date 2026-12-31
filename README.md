@@ -29,7 +29,7 @@ the server platform; clients do not install AdminTools.
 |---|---|---|---|
 | Player inventory viewer | `/invsee <player> [edit]` | `admintools.invsee` | Fabric, Paper |
 | Ender chest viewer | `/endersee <player>` | `admintools.endersee` | Fabric, Paper |
-| Per-player command access | `/adminaccess grant\|remove\|list` | Operator | Fabric, Paper |
+| Per-player command access | `/adminaccess grant\|remove\|list` | OP4 on Fabric, operator on Paper | Fabric, Paper |
 | Item identity and audit | `/itemtrace <uuid> [page]` | `admintools.itemtrace` | Fabric, Paper* |
 | Admin item give/remove | `/adminitem give\|remove <player> <item> [count]` | `admintools.adminitem.*` | Fabric, Paper |
 | Container audit | `/containertrace <x> <y> <z> [dimension/world]` | `admintools.containertrace` | Fabric, Paper |
@@ -39,8 +39,10 @@ the server platform; clients do not install AdminTools.
   inventory; with `edit` (or `invsee_edit_mode` in config) it is writable and
   each item move is attributed to the administrator in the audit log.
 - `/endersee` opens a 27-slot single-chest GUI, read-only.
-- `/adminaccess` grants AdminTools command permissions directly to player UUIDs;
-  OP4 always retains full access.
+- `/adminaccess` grants permissions by player UUID. On Fabric, only operator
+  level 4 (OP4) can manage grants, run `/admintools reload` and receive
+  duplicate-item alerts. OP4 bypasses per-player grants. Lower operator
+  levels need grants for viewer, trace and item commands.
 
 ### Fabric item identity
 
@@ -134,7 +136,7 @@ Paper's internal implementation.
 | `enable_container_audit` | `true` | Log player-opened chests, barrels, and shulker boxes |
 
 Per-player grants live in `config/admintools/permissions.json`.
-Run `/admintools reload` as OP4 to validate and apply the AdminTools files without restarting.
+Run `/admintools reload` as OP4 on Fabric or as a Paper operator to apply changes without restarting.
 
 Fabric anti-xray settings live in `config/admintools/antixray.toml`. The file is
 created with overworld mode `3`, Nether mode `1`, and anti-xray disabled by
@@ -154,7 +156,8 @@ Available `/adminaccess` permission nodes:
 - `admintools.adminitem.give`, `admintools.adminitem.remove`, and
   `admintools.adminitem.*`
 - `admintools.antixray.bypass` (Fabric, when `usePermission = true`)
-- `admintools.*` for every AdminTools command
+- `admintools.*` for all grantable nodes, including the Fabric anti-xray bypass.
+  This excludes `/adminaccess` and `/admintools reload`.
 
 ## Building
 
